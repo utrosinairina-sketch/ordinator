@@ -68,7 +68,6 @@ label { font-size:13px; color:var(--muted); display:block; margin:9px 0 5px; }
 @media (max-width:390px) { .wrap { padding:11px 10px 100px; } .grid { gap:7px; } .card,.syscard { padding:10px; } .btn { padding:9px 10px; font-size:13px; } }
 @media (min-width:780px) { .nav { left:50%; transform:translateX(-50%); width:800px; } }
 /* Доработка медицинских форм v9 без изменения базовой палитры v7/v8 */
-.nav { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .collapsible > summary { cursor:pointer; padding:3px 0 6px; }
 .metric { border-top:1px solid var(--line); padding:10px 1px; }
 .metric > summary { cursor:pointer; font-weight:650; }
@@ -102,5 +101,68 @@ label { font-size:13px; color:var(--muted); display:block; margin:9px 0 5px; }
 .bulk-table .bulk-group th { background:#e8f2f3; color:#075a63; font-weight:750; }
 .pdf-extract { white-space:pre-wrap; font-size:12px; max-height:220px; overflow:auto; overflow-wrap:anywhere; }
 .library-card .muted { margin:5px 0; }
-.nav { grid-template-columns:repeat(4,minmax(0,1fr)); }
 @media(max-width:390px){.bulk-table {font-size:11px}.bulk-table td,.bulk-table th{padding:5px 4px}}
+
+.postop-summary { display:grid; align-content:center; justify-items:start; gap:2px; padding:8px 0; }
+.postop-summary strong { font-size:1.35rem; color:#075a63; }
+.document-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.round-table td:nth-child(9),.round-table td:nth-child(10) { min-width:155px; max-width:240px; white-space:normal; overflow-wrap:anywhere; }
+.sheet-scroll { overflow-x:auto; padding-bottom:10px; }
+.print-sheet { width:194mm; background:#fff; color:#15191a; padding:4mm; margin:auto; font-size:7.5pt; }
+.print-sheet h2 { margin:0; font-size:14pt; line-height:1.2; }
+.print-week { margin:1mm 0 3mm; }
+.print-patient { margin:0 0 3mm; break-inside:avoid; }
+.print-patient:last-child { margin-bottom:0; }
+.print-patient-title { display:flex; gap:3mm; align-items:baseline; border-top:1px solid #46585c; padding:1mm 0; overflow:hidden; white-space:nowrap; }
+.print-patient-title strong,.print-patient-title span { overflow:hidden; text-overflow:ellipsis; }
+.print-table { border-collapse:collapse; table-layout:fixed; width:100%; }
+.print-table th,.print-table td { border:1px solid #728084; text-align:center; padding:0.4mm 0.5mm; line-height:1.05; }
+.print-table th { font-weight:650; }
+.print-table td:nth-child(n+9),.print-table th:nth-child(n+9) { text-align:left; }
+.print-table td { height:6.8mm; }
+.print-table td div { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.print-table th:nth-child(1),.print-table th:nth-child(2),.print-table th:nth-child(4),.print-table th:nth-child(5),.print-table th:nth-child(6) { width:7%; }
+.print-table th:nth-child(3),.print-table th:nth-child(7),.print-table th:nth-child(8) { width:9%; }
+.print-table th:nth-child(9),.print-table th:nth-child(10) { width:19%; }
+@page { size:A4 portrait; margin:8mm; }
+@media print {
+  body { background:#fff; }
+  body:has(.print-sheet) > :not(#app),.print-controls { display:none !important; }
+  body:has(.print-sheet) #app { margin:0; padding:0; max-width:none; }
+  .sheet-scroll { overflow:visible; padding:0; }
+  .print-sheet { width:100%; padding:0; }
+  .print-sheet .stick-date { position:static; background:transparent; }
+}
+
+#app h2.syshead { margin:0 0 4px; }
+.calc-result:not(:empty) { display:block; margin:10px 0; padding:10px; background:#e8f5f5; border-radius:9px; font-weight:650; white-space:pre-line; }
+.nav { grid-template-columns:repeat(6,minmax(0,1fr)); max-width:100%; }
+.nav button { overflow-wrap:anywhere; }
+@media(max-width:440px) {
+  .nav { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .nav button { min-height:40px; }
+  .nav span { display:inline; font-size:14px; margin-right:4px; }
+  .wrap { padding-bottom:calc(116px + env(safe-area-inset-bottom)); }
+}
+.clock-panel,.clock-mini,.clock-dialog { overflow-wrap:anywhere; }
+.clock-mini { margin-top:7px; border-top:1px solid var(--line); padding-top:6px; font-size:13px; }
+.clock-badge,.clock-counts b { display:inline-block; padding:4px 8px; border-radius:7px; font-size:13px; margin:4px 0; }
+.clock-counts { display:flex; flex-wrap:wrap; gap:6px; }
+.rank-0 { background:#ffe5e2; color:#98251b; }
+.rank-1 { background:#fff0c8; color:#754700; }
+.rank-2 { background:#daf4e9; color:#12563b; }
+.rank-3 { background:#edf0f3; color:#415661; }
+.clock-entry b { flex:none; color:#075a63; }
+.clock-link { border:0; background:none; color:#075a63; padding:4px 0; text-decoration:underline; }
+.clock-dialog { width:min(440px,94vw); max-height:90dvh; border:0; border-radius:16px; color:var(--ink); }
+.clock-dialog::backdrop { background:#102f3977; }
+.clock-dialog input,.clock-dialog select,.clock-dialog textarea { display:block; font-size:16px; margin-top:4px; }
+.clock-print { display:none; }
+@media print {
+  body:has(.clock-print) > :not(#app), .clock-panel:has(.clock-print) > :not(.clock-print) { display:none!important; }
+  body:has(.clock-print) #app { margin:0; padding:0; max-width:none; }
+  .clock-print { display:block; font-size:10pt; color:#111; }
+  .clock-print table { width:100%; border-collapse:collapse; }
+  .clock-print tr { break-inside:avoid; }
+  .clock-print th,.clock-print td { border:1px solid #87999c; text-align:left; padding:1.5mm; vertical-align:top; }
+}

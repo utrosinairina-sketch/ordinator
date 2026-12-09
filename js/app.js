@@ -1,13 +1,18 @@
+import {wordFromSheet} from './weekly-word.js';
+import {timerUI} from './timers.js?v=17';
 import { labBySystem, studyBySystem, examFields, roundFields } from './catalog.js';
-import { STORAGE_KEY, loadData, saveData, createBackup, readBackup } from './storage.js';
-import {LAB_GROUPS, LAB_BY_ID, legacyMetricId, STUDY_GROUPS, ECG_RHYTHMS, DRAIN_LOCATIONS, THERAPY_GROUPS, THERAPY_STATUSES, BUILTIN_DRUGS, numeric, ageOn, egfr2021} from './clinical.js';
+import { STORAGE_KEY, emptyState, normalizeState, loadData, saveData, createBackup, readBackup } from './storage.js';
+import {LAB_GROUPS, LAB_BY_ID, legacyMetricId, STUDY_GROUPS, ECG_RHYTHMS, DRAIN_LOCATIONS, THERAPY_GROUPS, THERAPY_STATUSES, BUILTIN_DRUGS, numeric, ageOn, egfr2021, roundBalance} from './clinical.js';
 import {seriesForPatient,svgPlot} from './dynamics.js';
 import {readTables} from './excel.js';
 import {ruDate,decorateDates,refreshDatePreview} from './dates.js';
 import {multiPlot} from './charts.js';
+import {getSharedCopy, putSharedCopy, syncAction} from './sync.js';
+import {bindCalculators, renderCalculators} from './calculators.js?v=15';
 import {putPdf,getPdf,deletePdf,pdfText,pdfSections} from './pdf_store.js';
 
 const app = document.getElementById('app');
+bindCalculators(app);
 const status = document.getElementById('save-status');
 const alertBox = document.getElementById('storage-alert');
 const toastBox = document.getElementById('toast');
@@ -18,11 +23,15 @@ if (!state.labRefs || typeof state.labRefs !== 'object') state.labRefs={};
 if (!Array.isArray(state.drugCatalog)) state.drugCatalog=[];
 if (!Array.isArray(state.libraryDrugs)) state.libraryDrugs=[];
 let storageError = loaded.error;
+let syncMeta = loaded.sync;
+const emptySnapshot = JSON.stringify(normalizeState(emptyState()));
+let savedSnapshot = JSON.stringify(state);
+let syncView = 'checking', syncMessage = '', syncConflict = null, syncBusy = false, syncTimer;
 let saveTimer = null;
 let toastTimer = null;
 let page = 'patients';
 let selected = null;
-let patientTab = 'exam';
+let patientTab = 'walk';
 let graphPatient = null;
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let selectedCalendarDate = today();
@@ -32,7 +41,7 @@ let libraryPatient='';
 let libraryEditing=null;
 const graphSelection=new Set();
 const expandedPanels=new Map();
-function show(html){app.innerHTML=html;for(const el of app.querySelectorAll('details[data-panel]'))if(expandedPanels.has(el.dataset.panel))el.open=expandedPanels.get(el.dataset.panel);decorateDates(app);}
+function show(html){app.innerHTML=html;for(const el of app.querySelectorAll('details[data-panel]'))if(expandedPanels.has(el.dataset.panel))el.open=expandedPanels.get(el.dataset.panel);decorateDates(app);updateSyncPanel();}
 
 function dateKey(d) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
@@ -56,6 +65,7 @@ function ensure(p) {
   if (!p.systemNotes || typeof p.systemNotes !== 'object') p.systemNotes = {};
   if (!Array.isArray(p.examHistory))p.examHistory=[];
   if (!Array.isArray(p.studies))p.studies=[];
+  if (!Array.isArray(p.documents))p.documents=[];
   if (!Array.isArray(p.therapy))p.therapy=[];
   if (!Array.isArray(p.therapyHistory))p.therapyHistory=[];
   if (!Array.isArray(p.therapySnapshots))p.therapySnapshots=[];
@@ -65,7 +75,7 @@ function btn(label, action, props = {}, kind = 'btn') {
   return `<button type="button" class="${kind}" data-action="${esc(action)}"${attrs}>${esc(label)}</button>`;
 }
 function msg(message) {
-  toastBox.textContent = message;
+  toastBox.textContent = storageError ? 'Ошибка сохранения. Проверьте сообщение над карточкой.' : message;
   toastBox.classList.add('visible');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastBox.classList.remove('visible'), 2300);
@@ -88,8 +98,16 @@ function persist() {
   saveTimer = null;
   if (storageError) { status.textContent = 'Ошибка сохранения'; updateStorageAlert(); return false; }
   try {
-    saveData(state);
-    status.textContent = '✓ Сохранено';
+    const snapshot = JSON.stringify(state);
+    if (snapshot === savedSnapshot && localStorage.getItem(STORAGE_KEY) !== null) {
+      status.textContent = '✓ В браузере';
+      return true;
+    }
+    if (syncMeta && snapshot !== savedSnapshot) syncMeta = {...syncMeta, dirty: true};
+    saveData(state, syncMeta);
+    savedSnapshot = snapshot;
+    if (syncMeta?.dirty && !syncBusy && syncView !== 'conflict' && syncView !== 'account') queueSync();
+    status.textContent = '✓ В браузере';
     return true;
   } catch (error) {
     storageError = `Изменения сейчас не сохраняются: ${error.message}. Выгрузите резервную копию текущих данных.`;
@@ -111,6 +129,8 @@ function input(scope, key, label, opts = {}) {
   const a = [
     `type="${opts.type || 'text'}"`,
     `data-key="${esc(key)}"`,
+    `aria-label="${esc(label)}"`,
+    opts.inputmode ? `inputmode="${esc(opts.inputmode)}"` : '',
     `value="${draft(scope, key, opts.value ?? '')}"`,
     opts.placeholder ? `placeholder="${esc(opts.placeholder)}"` : '',
     opts.step ? `step="${esc(opts.step)}"` : '',
@@ -120,7 +140,7 @@ function input(scope, key, label, opts = {}) {
   return `<div><label>${esc(label)}</label><input ${a}></div>`;
 }
 function textarea(scope, key, label, placeholder = '') {
-  return `<label>${esc(label)}</label><textarea data-key="${esc(key)}" placeholder="${esc(placeholder)}">${draft(scope, key)}</textarea>`;
+  return `<label>${esc(label)}</label><textarea data-key="${esc(key)}" aria-label="${esc(label)}" placeholder="${esc(placeholder)}">${draft(scope, key)}</textarea>`;
 }
 function select(scope, key, label, choices, defaultValue = '') {
   const value = state.drafts?.[scope]?.[key] ?? defaultValue;
@@ -140,27 +160,41 @@ function draftValues(scope, keys) {
   return out;
 }
 function sortByDateNewest(a, b) { return String(b.date ?? '').localeCompare(String(a.date ?? '')); }
+const clocks = timerUI({patients:()=>state.patients,today,id,persist,render,msg,therapyEvent});
+let renderedDay = today();
+function refreshTimers() {
+  if (renderedDay !== today() && (page==='control' || page==='patients') && (!selected || patientTab==='timers')) render();
+}
+setInterval(refreshTimers, 30000);
+document.addEventListener('visibilitychange', refreshTimers);
+window.addEventListener('beforeprint',refreshTimers);
 function render() {
+  renderedDay=today();
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   if (selected && getPatient(selected)) { show(renderPatient(getPatient(selected))); return; }
   selected = null;
   switch (page) {
     case 'patients': show(renderPatients()); break;
+    case 'control': show(clocks.panel()); break;
     case 'calendar': show(renderCalendar()); break;
     case 'library': show(renderLibrary()); break;
+    case 'calculators':
+      if (!app.querySelector('[data-calculator]')) show(renderCalculators());
+      break;
     case 'graphs': show(renderDynamics()); break;
+    case 'print': show(renderPrintPlanner()); break;
     default: show(renderPatients()); break;
   }
 }
 function renderPatients() {
-  const cards = state.patients.map(p => `<div class="card"><div class="row between"><div class="grow"><strong>${esc(p.name || 'Новый пациент')}</strong><div class="muted">${esc(p.ward || 'Палата —')} · ${esc(p.diagnosis || 'Диагноз не указан')}</div></div>${btn('Открыть', 'open-patient', { pid:p.id }, 'btn secondary')}</div></div>`).join('');
-  return `<div class="row between"><div class="big">Пациенты</div>${btn('+ Добавить', 'new-patient')}</div>${cards || '<div class="card empty">Добавь первого пациента.</div>'}<div class="card"><strong>Резервное копирование</strong><p class="muted">При смене устройства или браузера локальные записи не переносятся автоматически. Экспортируй JSON до обновлений и регулярно сохраняй его в защищённом месте.</p><div class="inline-actions">${btn('Скачать копию JSON', 'export', {}, 'btn secondary')}${btn('Восстановить из JSON', 'import', {}, 'btn ghost')}</div></div><div class="alert">Демонстрационная версия. Данные хранятся в localStorage без шифрования. Не вводите реальные ФИО, диагнозы и другие идентифицирующие медицинские данные.</div>`;
+  const cards = state.patients.map(p => `<div class="card"><div class="row between"><div class="grow"><strong>${esc(p.name || 'Новый пациент')}</strong><div class="muted">${esc(p.ward || 'Палата —')} · ${esc(p.diagnosis || 'Диагноз не указан')}</div></div>${btn('Открыть', 'open-patient', { pid:p.id }, 'btn secondary')}</div>${clocks.compact(p)}</div>`).join('');
+  return `<div class="row between"><div class="big">Пациенты</div>${btn('+ Добавить', 'new-patient')}</div>${cards || '<div class="card empty">Добавь первого пациента.</div>'}<div class="card"><strong>Недельный лист наблюдения</strong><p class="muted">Одна страница A4 на четырёх пациентов.</p>${btn('Открыть лист A4','open-print',{},'btn secondary')}</div><section class="card" id="sync-panel" aria-label="Синхронизация"></section><div class="card"><strong>Резервное копирование</strong><p class="muted">Чтобы перенести записи со старого адреса, скачай JSON там и открой его здесь через «Восстановить из JSON».</p><div class="inline-actions">${btn('Скачать копию JSON', 'export', {}, 'btn secondary')}${btn('Восстановить из JSON', 'import', {}, 'btn ghost')}</div></div><div class="alert">Демонстрационная версия для обезличенных записей. Не вводите реальные ФИО, диагнозы и другие идентифицирующие медицинские данные.</div>`;
 }
 function renderPatient(p) {
   ensure(p);
-  const tabs=[['walk','Обход'],['exam','Осмотр по системам'],['labs','Лаборатория'],['studies','Инструментальные'],['therapy','Терапия']];
-  const body=patientTab==='walk'?renderRoundsV9(p):patientTab==='exam'?renderExam(p):patientTab==='labs'?renderLabs(p):patientTab==='studies'?renderStudies(p):renderTherapy(p);
-  return `<div class="row between">${btn('← Назад','close-patient',{},'btn ghost')}${btn('Сохранить','save')}</div><div class="card"><label>ФИО / условное обозначение</label><input data-patient-field="name" value="${esc(p.name)}" placeholder="Пациент 01"><div class="grid"><div><label>Палата</label><input data-patient-field="ward" value="${esc(p.ward)}"></div><div><label>Дата поступления</label><input data-patient-field="created" type="date" value="${esc(p.created||today())}"></div></div><label>Диагноз / операция</label><textarea data-patient-field="diagnosis">${esc(p.diagnosis)}</textarea><details><summary class="muted">Данные для расчёта рСКФ (по желанию)</summary><div class="grid"><div><label>Дата рождения</label><input data-patient-field="dob" type="date" value="${esc(p.dob||'')}"></div><div><label>Пол для формулы CKD-EPI</label><select data-patient-field="sex"><option value="">Не указан</option><option value="female" ${p.sex==='female'?'selected':''}>Женский</option><option value="male" ${p.sex==='male'?'selected':''}>Мужской</option></select></div></div><label class="checkline"><input type="checkbox" data-patient-check="creatinineIdms" ${p.creatinineIdms===true?'checked':''}> Подтверждено: креатинин сыворотки стандартизирован по IDMS</label></details></div><div class="tabchips">${tabs.map(([key,label])=>`<button type="button" class="chip ${patientTab===key?'active':''}" data-action="patient-tab" data-tab="${key}">${esc(label)}</button>`).join('')}</div>${body}<div class="sectionTitle">Общие замечания / план</div><textarea data-patient-field="notes">${esc(p.notes)}</textarea><div class="inline-actions">${btn('Сохранить карту','save')}${btn('Удалить пациента','delete-patient',{pid:p.id},'btn danger')}</div><div class="alert" style="margin-top:14px">Локальная версия для обезличенных данных: без шифрования и разграничения доступа, не является медицинской информационной системой.</div>`;
+  const tabs=[['walk','Обход'],['timers','Таймеры'],['exam','Осмотр по системам'],['labs','Лаборатория'],['studies','Инструментальные'],['therapy','Назначения'],['documents','Документы']];
+  const body=patientTab==='timers'?clocks.panel(p):patientTab==='walk'?clocks.compact(p)+renderRoundsV9(p):patientTab==='exam'?renderExam(p):patientTab==='labs'?renderLabs(p):patientTab==='studies'?renderStudies(p):patientTab==='documents'?renderDocuments(p):renderTherapy(p)+renderPatientTasks(p);
+  return `<div class="row between">${btn('← Назад','close-patient',{},'btn ghost')}${btn('Сохранить','save')}</div><div class="card"><label>ФИО / условное обозначение</label><input data-patient-field="name" aria-label="ФИО / условное обозначение" value="${esc(p.name)}" placeholder="Пациент 01"><div class="grid"><div><label>Палата</label><input data-patient-field="ward" aria-label="Палата" value="${esc(p.ward)}"></div><div><label>Дата поступления</label><input data-patient-field="created" aria-label="Дата поступления" type="date" value="${esc(p.created||'')}"></div><div><label for="operation-date">Дата операции</label><input id="operation-date" data-patient-field="operationDate" type="date" value="${esc(operationDate(p))}"></div><div class="postop-summary"><span class="muted">День после операции</span><strong id="postop-day">${postopDay(p)}</strong></div></div><label>Диагноз / операция</label><textarea data-patient-field="diagnosis" aria-label="Диагноз / операция">${esc(p.diagnosis)}</textarea><details><summary class="muted">Данные для расчёта рСКФ (по желанию)</summary><div class="grid"><div><label>Дата рождения</label><input data-patient-field="dob" type="date" value="${esc(p.dob||'')}"></div><div><label>Пол для формулы CKD-EPI</label><select data-patient-field="sex"><option value="">Не указан</option><option value="female" ${p.sex==='female'?'selected':''}>Женский</option><option value="male" ${p.sex==='male'?'selected':''}>Мужской</option></select></div></div><label class="checkline"><input type="checkbox" data-patient-check="creatinineIdms" ${p.creatinineIdms===true?'checked':''}> Подтверждено: креатинин сыворотки стандартизирован по IDMS</label></details></div><div class="tabchips">${tabs.map(([key,label])=>`<button type="button" class="chip ${patientTab===key?'active':''}" data-action="patient-tab" data-tab="${key}">${esc(label)}</button>`).join('')}</div>${body}<div class="sectionTitle">Общие замечания / план</div><textarea data-patient-field="notes">${esc(p.notes)}</textarea><div class="inline-actions">${btn('Сохранить карту','save')}${btn('Удалить пациента','delete-patient',{pid:p.id},'btn danger')}</div><div class="alert" style="margin-top:14px">Демонстрационная версия для обезличенных записей.</div>`;
 }
 function renderExam(p) {
   return `<div class="sectionTitle">Осмотр и параметры</div><label>Дата и время осмотра</label><input type="datetime-local" data-patient-field="examDate" value="${esc(p.examDate || localDateTime())}"><p class="muted">Редактируемые поля сохраняются автоматически при вводе.</p>${examFields.map(s => `<div class="syscard"><div class="syshead">${esc(s.name)}</div>${s.items.map(item => `<label>${esc(item.label)}</label><textarea data-exam-system="${esc(s.id)}" data-exam-key="${esc(item.key)}" placeholder="${esc(item.placeholder)}">${esc((p.exam[s.id] || {})[item.key] ?? '')}</textarea>`).join('')}</div>`).join('')}<div class="inline-actions">${btn('Сохранить осмотр на дату','save-exam',{pid:p.id},'btn secondary')}</div><p class="muted">Сохраняет датированный снимок заполненных показателей для графиков. Повторное сохранение за то же время обновляет эту запись.</p><details class="card"><summary>Сохранённые осмотры (${p.examHistory.length})</summary>${p.examHistory.slice().reverse().map(r=>`<div class="resultrow"><strong>${esc(formatDateTime(r.date))}</strong><div class="muted">${esc(JSON.stringify(r.exam))}</div>${btn('Удалить','delete-exam',{pid:p.id,rid:r.id},'btn danger small')}</div>`).join('')}</details>`;
@@ -245,16 +279,17 @@ function renderLibrary(){
  <div class="inline-actions">${d.pdfName?btn('Открыть PDF','library-open',{rid:d.id},'btn secondary small'):''}${btn('Редактировать','library-edit',{rid:d.id},'btn ghost small')}${btn('Удалить','library-delete',{rid:d.id},'btn danger small')}</div>
  ${d.sections&&Object.values(d.sections).some(Boolean)?`<details><summary>Извлечённые сведения (проверить по PDF)</summary>${Object.entries(d.sections).filter(([,v])=>v).map(([k,v])=>`<details class="metric"><summary>${esc({indications:'Показания',contra:'Противопоказания',dose:'Способ применения',side:'Побочные действия'}[k]||k)}</summary><p class="pdf-extract">${esc(v)}</p></details>`).join('')}</details>`:''}</div>`).join('');
  const d=state.libraryDrugs.find(d=>d.id===libraryEditing);
+ const sourceUrl=String(state.drafts[scope]?.sourceUrl??d?.sourceUrl??'').trim();
  return `<div class="big">Библиотека препаратов</div><p class="muted">К карточке можно прикрепить официальную инструкцию PDF, скачанную вручную с ГРЛС, и перенести МНН/торговое название/группу в терапию. Дозы не назначаются автоматически.</p>
  <p><a href="https://grls.rosminzdrav.ru/" target="_blank" rel="noopener noreferrer">Открыть официальный ГРЛС</a></p>
- <div class="card"><strong>${d?'Редактировать препарат':'Новый препарат'}</strong><div data-draft-scope="${scope}">
+ <div class="card"><strong>${d?'Редактировать препарат':'Новый препарат'}</strong><p class="muted">Для сохранения достаточно указать МНН или торговое наименование. Ссылку на ГРЛС и PDF можно добавить позже.</p><div data-draft-scope="${scope}">
  ${input(scope,'generic','МНН',{value:d?.generic||''})}${input(scope,'trade','Торговое наименование',{value:d?.trade||''})}
  ${input(scope,'form','Лекарственная форма',{value:d?.form||''})}
  ${select(scope,'category','Группа',[['','Не указана'],...THERAPY_GROUPS.map(x=>[x,x])],d?.category||'')}
  ${input(scope,'regNumber','Регистрационный номер из ГРЛС',{value:d?.regNumber||''})}
- ${input(scope,'sourceUrl','Ссылка на карточку/инструкцию в ГРЛС',{value:d?.sourceUrl||'',placeholder:'https://grls.rosminzdrav.ru/...'})}
+ ${input(scope,'sourceUrl','Ссылка на ГРЛС (необязательно)',{value:d?.sourceUrl||'',placeholder:'https://grls.rosminzdrav.ru/...'})}
  <label>PDF инструкции (файл из ГРЛС)</label><input type="file" id="library-file" accept=".pdf,application/pdf">
- <label class="checkline"><input type="checkbox" id="library-source-confirm"> Подтверждаю, что документ получен из указанной записи ГРЛС и соответствует выбранному препарату</label>
+ <label class="checkline"><input type="checkbox" id="library-source-confirm" ${isGrlsUrl(sourceUrl)?'':'disabled'}> Подтверждаю, что документ получен из указанной записи ГРЛС и соответствует выбранному препарату</label>
  <div class="inline-actions">${btn(d?'Сохранить изменения':'Добавить карточку','library-save')}${d?btn('Отменить','library-cancel',{},'btn ghost'):''}</div><p class="muted">PDF хранится в браузере (IndexedDB), а метаданные — в localStorage. JSON-копия не содержит сам PDF. Извлечение текста требует интернета и может не работать для сканов: сверяйте поля с оригиналом.</p></div></div>
  <label>Пациент для переноса препарата в терапию</label><select id="library-patient"><option value="">Сначала выберите пациента</option>${state.patients.map(x=>`<option value="${esc(x.id)}" ${x.id===libraryPatient?'selected':''}>${esc(x.name||'Пациент без имени')}</option>`).join('')}</select><label>Поиск по библиотеке</label><input id="library-search" value="${esc(librarySearch)}" placeholder="МНН или торговое название"><p class="muted">Карточек: ${state.libraryDrugs.length}</p>${cards||'<div class="card empty">В библиотеке пока нет препаратов.</div>'}`;
 }
@@ -262,12 +297,11 @@ async function saveLibrary(){
  const d=draftValues('libadd',['generic','trade','form','category','regNumber','sourceUrl']);if(!d)return;
  if(!d.generic&&!d.trade)return msg('Нужно МНН или торговое название');
  const file=app.querySelector('#library-file')?.files?.[0];const check=app.querySelector('#library-source-confirm')?.checked;
- const url=d.sourceUrl.trim();let official=false;
- if(url){try{const u=new URL(url);if(u.protocol!=='https:'||u.hostname.toLowerCase()!=='grls.rosminzdrav.ru')return msg('Для источника укажите HTTPS-ссылку на ГРЛС');official=!!check;}catch{return msg('Неверная ссылка на ГРЛС');}}
- if(check&&!url)return msg('Для подтверждения происхождения нужен URL ГРЛС');
+ const validSource=isGrlsUrl(d.sourceUrl);
+ if(d.sourceUrl&&!validSource)return msg('Укажите HTTPS-ссылку на ГРЛС или оставьте поле пустым');
  if(file&&(!file.name.toLowerCase().endsWith('.pdf')||file.size>25*1024*1024))return msg('Требуется PDF размером до 25 МБ');
  const old=state.libraryDrugs.find(x=>x.id===libraryEditing),rid=old?.id||id('drug');
- let metadata={...(old||{}),...d,id:rid,verified:official,pdfName:old?.pdfName||'',updatedAt:new Date().toISOString()};
+ let metadata={...(old||{}),...d,id:rid,verified:validSource&&!!check,pdfName:old?.pdfName||'',updatedAt:new Date().toISOString()};
  if(file){try{await putPdf(rid,file);metadata.pdfName=file.name;try{const text=await pdfText(file);metadata.sections=pdfSections(text);metadata.extractedLength=text.length;msg(text?'Текст PDF извлечён — сверьте с оригиналом':'PDF сохранён; текстовый слой не обнаружен');}catch(e){metadata.sections={};msg('PDF сохранён. Автоизвлечение недоступно: '+e.message);}}catch(e){return alert('Не удалось сохранить PDF: '+e.message);}}
  if(old)Object.assign(old,metadata);else state.libraryDrugs.push(metadata);
  libraryEditing=null;delete state.drafts.libadd;changed();persist();render();
@@ -288,6 +322,8 @@ function renderTasks() {
 // ===== Клинические формы v9. Любой раздел использует тот же state/localStorage. =====
 const LAB_NOTE = 'Единицы и референсы зависят от лаборатории, метода и биоматериала; проверь настройки перед клинической оценкой.';
 let editingRoundId=null, editingLabId=null, editingStudyId=null, editingTherapyId=null;
+let editingDocumentId=null;
+let printPatientIds=null;
 let weekAnchor=today(), dynamicsGroup='round', dynamicsKey='', importStage=null, importKind='therapy';
 let compareA='', compareB='';
 function formatDateTime(v){return ruDate(v);}
@@ -375,7 +411,7 @@ function renderLegacyResultsForm(p,type,sys){
 }
 const studyFields={
  ecg:[['rhythm','Ритм','rhythm'],['otherRhythm','Если другой ритм','text'],['hr','ЧСС, уд/мин','number'],['comment','Комментарий','textarea']],
- echo:[['ef','ФВЛЖ, %','number']],holter:[['comment','Краткий результат / комментарий','textarea']],
+ echo:[['ef','ФВЛЖ, %','number'],['comment','Комментарий','textarea']],kg:[['comment','Комментарий','textarea']],holter:[['comment','Краткий результат / комментарий','textarea']],
  pericardium:[['fluid','Жидкость в перикарде, мл','number'],['comment','Комментарий','textarea']],
  pleura:[['right','Жидкость в правой плевре, мл','number'],['left','Жидкость в левой плевре, мл','number'],['comment','Комментарий','textarea']],
  xray:[['comment','Краткий комментарий','textarea']],ct:[['comment','Краткий комментарий','textarea']],
@@ -388,7 +424,7 @@ function studyForm(p,type,title){
    if(format==='rhythm')return select(scope,key,label,ECG_RHYTHMS.map(x=>[x,x]),'Синусовый');
    if(format==='location')return select(scope,key,label,DRAIN_LOCATIONS.map(x=>[x,x]));
    if(format==='textarea')return textarea(scope,key,label);
-   return input(scope,key,label,{type:format,step:'any',min:format==='number'?'0':'',placeholder:format==='text'?'Для разных дренажей одной локализации — разные обозначения':''});
+   return input(scope,key,label,{type:format,step:'any',min:format==='number'?'0':'',placeholder:type==='drain'&&format==='text'?'Для разных дренажей одной локализации — разные обозначения':''});
  }).join('');
  const records=(p.studies||[]).filter(r=>r.type===type).slice().sort(sortByDateNewest);
  return `<details class="metric" data-panel="study:${esc(p.id)}:${esc(type)}"><summary>${esc(title)} <span class="muted">${records.length?`· ${records.length} запис.`:''}</span></summary>
@@ -401,19 +437,134 @@ function renderStudies(p){
  return `<div class="sectionTitle">Инструментальные исследования</div><p class="muted">Дата исследования и числовые значения автоматически используются в «Динамике».</p>${STUDY_GROUPS.map(group=>`<details class="syscard collapsible" data-panel="study-group:${esc(p.id)}:${esc(group.id)}"><summary class="syshead">${esc(group.name)}</summary>${group.items.map(([type,title])=>studyForm(p,type,title)).join('')}${['gi','renal'].includes(group.id)?renderLegacyResultsForm(p,'study',group.id):''}</details>`).join('')}
  <details class="syscard"><summary class="syshead">Исследования из прежних версий (${old.length})</summary><p class="muted">Старые записи всех систем, включая удалённые из интерфейса группы, сохранены. Их можно просмотреть и удалить вручную.</p>${old.slice().sort(sortByDateNewest).map(r=>`<div class="resultrow"><strong>${esc(r.name)}</strong> · ${esc(ruDate(r.date))}<div>${esc(r.value)}</div>${r.previous?`<div class="muted">Предыдущий: ${esc(r.previous)}</div>`:''}${r.comment?`<div class="muted">${esc(r.comment)}</div>`:''}${btn('Удалить','delete-result',{pid:p.id,rid:r.id},'btn danger small')}</div>`).join('')}</details>`;
 }
-function roundWeeklyRows(p){
- const anchor=new Date(weekAnchor+'T12:00:00');if(Number.isNaN(anchor.getTime()))return '';
- const day=(anchor.getDay()+6)%7;anchor.setDate(anchor.getDate()-day);
- const days=Array.from({length:7},(_,i)=>{const d=new Date(anchor);d.setDate(d.getDate()+i);return dateKey(d);});
- return `<div class="scroll-table"><table class="round-table"><thead><tr>${['Дата','АД','ЧСС','ЧДД','SpO₂','T°','Диурез','Поступило','Баланс','Стул',''].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${days.flatMap(day=>{
-   const rows=p.rounds.filter(r=>r.date===day).sort((a,b)=>String(a.time||'').localeCompare(String(b.time||'')));
-   return rows.length?rows.map(r=>`<tr><th class="stick-date">${esc(ruDate(day))} ${esc(r.time||'')}</th>${[r.bp,r.hr,r.rr,r.spo2,r.temp,r.urine,r.intake,r.periodHours&&numeric(r.urine)!==null&&numeric(r.intake)!==null?numeric(r.intake)-numeric(r.urine):'',r.stool].map(v=>`<td>${esc(v===undefined||v===null||v===''?'—':v)}</td>`).join('')}<td>${btn('Изменить','edit-round',{pid:p.id,rid:r.id},'btn secondary small')}</td></tr>`):[`<tr><th class="stick-date">${ruDate(day)}</th><td colspan="10" class="muted">Нет записи</td></tr>`];
- }).join('')}</tbody></table></div>`;
+const roundKeys=['date','time','periodHours','systolic','diastolic',...roundFields.map(f=>f.key),'therapyChanges'];
+const weekColumns=['Дата','День ИБ','АД','ЧСС','SpO₂','T°, °C','Диурез, мл','Баланс +/−, мл','ЭКГ / УЗИ плевры / ЭхоКГ / КГ','Изменения терапии'];
+const printedStudies=[['ecg','ЭКГ'],['pleura','УЗИ плевры'],['echo','ЭхоКГ'],['kg','КГ']];
+function elapsedDays(from,to){
+ if(!validDate(from)||!validDate(to))return null;
+ const days=(Date.parse(to)-Date.parse(from))/86400000;
+ return Number.isInteger(days)&&days>=0?days:null;
+}
+function operationDate(p){return p.operationDate??p.surgeryDate??p.opDate??'';}
+function postopDay(p){return elapsedDays(operationDate(p),today())??'—';}
+function weekDates(){
+ const monday=new Date(weekAnchor+'T12:00:00');
+ monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+ return Array.from({length:5},(_,i)=>{
+   const day=new Date(monday);
+   day.setDate(day.getDate()+i);
+   return dateKey(day);
+ });
+}
+function pressureParts(bp){
+ return String(bp??'').match(/^(\d{1,3})\s*\/\s*(\d{1,3})$/)?.slice(1)??['',''];
+}
+function displayBalance(round){
+ const value=roundBalance(round);
+ return value===null?'':value>0?'+'+value:String(value);
+}
+function dailyStudies(p,day){
+ const current=(p.studies||[]).filter(r=>r.date===day);
+ const old=(p.results||[]).filter(r=>r.type==='study'&&r.date===day);
+ return printedStudies.flatMap(([type,label])=>{
+   const modern=current.filter(r=>r.type===type).map(r=>r.comment||
+     ({ecg:[r.rhythm==='Другой'?r.otherRhythm:r.rhythm,r.hr!==''&&r.hr!=null?'ЧСС '+r.hr:''].filter(Boolean).join(', '),
+       echo:r.ef!==''&&r.ef!=null?`ФВ ${r.ef}%`:'',
+       pleura:[r.right!==''&&r.right!=null?'справа '+r.right+' мл':'',r.left!==''&&r.left!=null?'слева '+r.left+' мл':''].filter(Boolean).join(', ')})[type]);
+   const legacy=old.filter(r=>String(r.name||'').toLowerCase().startsWith(label.toLowerCase())).map(r=>r.comment||r.value);
+   return [...modern,...legacy].map(value=>value?`${label}: ${value}`:label);
+ }).join(' · ');
+}
+function dailyTherapy(p,day,rounds){
+ const notes=rounds.map(r=>r.therapyChanges).filter(Boolean);
+ const actions={add:'Назначено',update:'Изменено',cancelled:'Отменено',completed:'Курс завершён',active:'Возобновлено'};
+ const history=(p.therapyHistory||[]).filter(h=>h.effectiveDate===day).map(h=>{
+   const entry=h.after||h.before;
+   if(!entry)return '';
+   const drug=entry.generic||entry.trade;
+   return [actions[h.action]||'Изменено',drug,entry.dose,entry.unit,entry.route,entry.frequency].filter(Boolean).join(' ');
+ });
+ return [...new Set([...notes,...history].filter(Boolean))].join(' · ');
+}
+function weekTable(p,printing=false){
+ const cols=weekColumns.map(v=>`<th scope="col">${v}</th>`).join('');
+ const rows=weekDates().map(day=>{
+   const rounds=(p?.rounds||[]).filter(r=>r.date===day).sort((a,b)=>String(a.time||'').localeCompare(String(b.time||'')));
+   const study=p?dailyStudies(p,day):'';
+   const therapy=p?dailyTherapy(p,day,rounds):'';
+   const elapsed=p?elapsedDays(p.created,day):null;
+   const hospitalDay=elapsed===null?'':elapsed+1;
+   const records=printing?[rounds.find(r=>!r.additional)??rounds.at(-1)]:rounds.length?rounds:[null];
+   return records.map((r,i)=>{
+     const cells=[hospitalDay,r?.bp,r?.hr,r?.spo2,r?.temp,r?.urine,displayBalance(r),i?'':study,i?'':therapy];
+     const values=cells.map(v=>`<td><div>${esc(v??'')||(!printing?'—':'')}</div></td>`).join('');
+     const edit=!printing?`<td>${r?btn('Изменить','edit-round',{pid:p.id,rid:r.id},'btn secondary small'):''}</td>`:'';
+     return `<tr><th scope="row" class="stick-date">${ruDate(day).slice(0,5)}${!printing&&r?.time?` ${esc(r.time)}`:''}</th>${values}${edit}</tr>`;
+   }).join('');
+ }).join('');
+ return `<table class="${printing?'print-table':'round-table'}"><thead><tr>${cols}${printing?'':'<th scope="col">Действие</th>'}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderRoundsV9(p){
  const scope=`round:${p.id}`;
- return `<div class="sectionTitle">Обход пациента</div><div class="card" data-draft-scope="${esc(scope)}"><div class="row between"><strong>${editingRoundId?'Редактирование обхода':'Новый обход'}</strong>${editingRoundId?btn('Отменить','cancel-round-edit',{},'btn ghost small'):''}</div>${input(scope,'date','Дата',{type:'date',value:today()})}${input(scope,'time','Время (если несколько измерений за день)',{type:'time'})}${input(scope,'periodHours','Период учёта жидкости, часы',{type:'number',min:'0',step:'any'})}<div class="grid">${roundFields.map(f=>input(scope,f.key,f.label,f)).join('')}</div><div class="inline-actions">${btn('Сохранить обход','add-round',{pid:p.id})}${btn('Добавить отдельное измерение','add-extra-round',{pid:p.id},'btn secondary')}</div><p class="muted">Обычное сохранение изменяет основную запись за выбранную дату. Для дополнительных измерений укажите время и используйте отдельную кнопку.</p></div>
- <div class="sectionTitle">Еженедельный обзор</div><div class="card"><div class="row between"><div class="grow"><label>Неделя, содержащая дату</label><input id="week-anchor" type="date" value="${esc(weekAnchor)}"></div>${btn('Сегодня','week-today',{},'btn ghost small')}</div>${roundWeeklyRows(p)}</div><div class="sectionTitle">Все обходы</div>${p.rounds.slice().sort(sortByDateNewest).map(r=>`<div class="resultrow"><span>${esc(ruDate(r.date))} ${esc(r.time||'')} · АД ${esc(r.bp||'—')} · ЧСС ${esc(r.hr||'—')}</span><div class="inline-actions">${btn('Изменить','edit-round',{pid:p.id,rid:r.id},'btn secondary small')}${btn('Удалить','delete-round',{pid:p.id,rid:r.id},'btn danger small')}</div></div>`).join('')||'<div class="muted">Записей нет</div>'}`;
+ editingRoundId = state.drafts[scope]?.editingId || editingRoundId;
+ const [systolic,diastolic]=pressureParts(state.drafts[scope]?.bp);
+ return `<div class="sectionTitle">Обход пациента</div><div class="card" data-draft-scope="${esc(scope)}"><div class="row between"><strong>${editingRoundId?'Редактирование обхода':'Ежедневный обход'}</strong>${editingRoundId?btn('Отменить','cancel-round-edit',{},'btn ghost small'):''}</div>
+ <div class="grid">${input(scope,'date','Дата',{type:'date',value:today()})}${input(scope,'time','Время (если нужно)',{type:'time'})}${input(scope,'systolic','АД верхнее, мм рт. ст.',{type:'number',min:'0',max:'999',value:systolic,placeholder:'120'})}${input(scope,'diastolic','АД нижнее, мм рт. ст.',{type:'number',min:'0',max:'999',value:diastolic,placeholder:'80'})}${roundFields.filter(f=>!['rr','stool'].includes(f.key)).map(f=>input(scope,f.key,f.label,f)).join('')}</div>
+ <details data-panel="round-extra:${esc(p.id)}"><summary class="muted">Дополнительные поля обхода</summary><div class="grid">${input(scope,'periodHours','Период учёта жидкости, часы',{type:'number',min:'0',step:'any'})}${roundFields.filter(f=>['rr','stool'].includes(f.key)).map(f=>input(scope,f.key,f.label,f)).join('')}</div></details>
+ ${textarea(scope,'therapyChanges','Изменения терапии','Кратко для недельного листа')}
+ <div class="inline-actions">${btn('Сохранить обход','add-round',{pid:p.id})}${editingRoundId?'':btn('Добавить отдельное измерение','add-extra-round',{pid:p.id},'btn secondary')}</div><p class="muted">Основная запись обновляется по дате. Чтобы исправить или очистить отдельные значения, открой запись через «Изменить».</p></div>
+ <div class="sectionTitle">Еженедельный обзор</div><div class="card"><div class="row between"><div class="grow"><label for="week-anchor">Неделя, содержащая дату</label><input id="week-anchor" type="date" value="${esc(weekAnchor)}"></div>${btn('Сегодня','week-today',{},'btn ghost small')}</div><div class="scroll-table">${weekTable(p)}</div><div class="inline-actions">${btn('Недельный лист A4','open-print',{},'btn secondary')}</div></div>
+ <div class="sectionTitle">Все обходы</div>${p.rounds.slice().sort(sortByDateNewest).map(r=>`<div class="resultrow"><span>${esc(ruDate(r.date))} ${esc(r.time||'')} · АД ${esc(r.bp||'—')} · ЧСС ${esc(r.hr??'—')}${r.intake!==''&&r.intake!=null?` · Поступило ${esc(r.intake)} мл`:''}</span><div class="inline-actions">${btn('Изменить','edit-round',{pid:p.id,rid:r.id},'btn secondary small')}${btn('Удалить','delete-round',{pid:p.id,rid:r.id},'btn danger small')}</div></div>`).join('')||'<div class="muted">Записей нет</div>'}`;
+}
+function renderPrintPlanner(){
+ printPatientIds??=new Set(state.patients.slice(0,4).map(p=>String(p.id)));
+ const patients=state.patients.filter(p=>printPatientIds.has(String(p.id)));
+ printPatientIds=new Set(patients.map(p=>String(p.id)));
+ const days=weekDates();
+ const sheet=Array.from({length:4},(_,i)=>{
+   const p=patients[i];
+   return `<section class="print-patient"><div class="print-patient-title"><strong>${i+1}. ${esc(p?.name||(p?'Пациент без имени':'Пациент ___________________'))}</strong><span>Палата ${esc(p?.ward||'_____')}${p?.diagnosis?` · ${esc(p.diagnosis)}`:''}</span></div>${weekTable(p,true)}</section>`;
+ }).join('');
+ const choices=state.patients.map(p=>`<label class="checkline"><input type="checkbox" data-print-patient value="${esc(p.id)}" ${printPatientIds.has(String(p.id))?'checked':''}>${esc(p.name||'Пациент без имени')}${p.ward?` · палата ${esc(p.ward)}`:''}</label>`).join('');
+ return `<div class="print-controls"><div class="row between"><div class="big">Недельный лист A4</div>${btn('← Пациенты','page',{page:'patients'},'btn ghost')}</div><div class="card"><label for="print-week">Неделя, содержащая дату</label><input id="print-week" type="date" value="${esc(weekAnchor)}"><p class="muted">Понедельник — пятница. Выбери до четырёх пациентов. Свободные блоки можно заполнить от руки. Для показателей берётся основной обход за день, при его отсутствии — последнее дополнительное измерение. Длинные записи на печати сокращаются, полный текст доступен в карточке.</p>${choices}<div class="inline-actions">${btn('Скачать Word (.docx)','word-week')}${btn('Печать / сохранить PDF','print-week',{},'btn secondary')}</div></div></div>
+ <div class="sheet-scroll"><article class="print-sheet" aria-label="Предпросмотр листа A4"><h2>Недельный лист наблюдения</h2><p class="print-week">${ruDate(days[0])} – ${ruDate(days[4])}</p>${sheet}</article></div>`;
+}
+function renderPatientTasks(p){
+ const scope=`task:${p.id}`;
+ const tasks=state.tasks.filter(t=>String(t.pid)===String(p.id)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+ return `<div class="sectionTitle">Задачи и назначения к выполнению</div><div class="card">
+ ${tasks.map(t=>`<div class="resultrow"><label class="checkline"><input type="checkbox" data-toggle-task="${esc(t.id)}" ${t.done?'checked':''}><span>${esc(t.title)} · ${esc(ruDate(t.date))}</span></label></div>`).join('')}
+ <div data-draft-scope="${esc(scope)}">${input(scope,'title','Что назначить',{placeholder:'Например, контроль ЭхоКГ'})}${input(scope,'date','Дата',{type:'date',value:today()})}<div class="inline-actions">${btn('Добавить в календарь','add-task',{pid:p.id})}</div></div></div>`;
+}
+function renderDocuments(p){
+ const scope=`document:${p.id}`;
+ return `<div class="sectionTitle">Документы</div><div class="card" data-draft-scope="${esc(scope)}">
+ <strong>${editingDocumentId?'Редактировать документ':'Новый документ'}</strong>
+ ${input(scope,'title','Название',{placeholder:'Например, послеоперационный дневник'})}
+ ${input(scope,'date','Дата документа',{type:'date',value:today()})}${textarea(scope,'text','Текст / черновик')}
+ <div class="inline-actions">${btn('Сохранить документ','save-document',{pid:p.id})}${editingDocumentId?btn('Отменить','cancel-document',{pid:p.id},'btn ghost'):''}</div></div>
+ ${p.documents.slice().sort(sortByDateNewest).map(d=>`<details class="card"><summary><strong>${esc(d.title)}</strong> · ${esc(ruDate(d.date))}</summary><p class="document-text">${esc(d.text)}</p><div class="inline-actions">${btn('Изменить','edit-document',{pid:p.id,rid:d.id},'btn secondary small')}${btn('Удалить','delete-document',{pid:p.id,rid:d.id},'btn danger small')}</div></details>`).join('')||'<p class="muted">Документов пока нет.</p>'}`;
+}
+function saveDocument(pid){
+ const p=getPatient(pid),scope=`document:${pid}`;
+ const values=draftValues(scope,['title','date','text']);
+ if(!p||!values)return;
+ if(!values.title||!validDate(values.date)){msg('Укажи название и дату документа');return;}
+ const document=p.documents.find(d=>d.id===editingDocumentId);
+ if(document)Object.assign(document,values);
+ else p.documents.push({id:id('doc'),...values});
+ editingDocumentId=null;
+ delete state.drafts[scope];
+ const ok=persist();
+ render();msg(ok?'Документ сохранён':'Не удалось сохранить документ');
+}
+function editDocument(pid,rid){
+ const document=getPatient(pid)?.documents.find(d=>d.id===rid);
+ if(!document)return;
+ const scope=`document:${pid}`;
+ editingDocumentId=rid;
+ state.drafts[scope]={title:document.title,date:document.date,text:document.text};
+ render();revealScope(scope);
 }
 function renderDynamics(){
  const p=getPatient(graphPatient)||state.patients[0];
@@ -528,19 +679,29 @@ function renderImportStage(p){
 function addPatient() {
   const pid=id('p');
   state.patients.push({ id:pid, name:'', ward:'', diagnosis:'', active:true, created:today(), exam:{}, rounds:[], results:[], studies:[], therapy:[], therapyHistory:[], therapySnapshots:[], notes:'', systemNotes:{} });
-  selected=pid;graphPatient=pid;patientTab='exam';changed();persist();render();
+  selected=pid;graphPatient=pid;patientTab='walk';editingRoundId=null;weekAnchor=today();changed();persist();render();
 }
 function addRound(pid,additional=false) {
   const p=getPatient(pid);if(!p)return;
-  const keys=['date','time','periodHours',...roundFields.map(x=>x.key)];
-  const values=draftValues(`round:${pid}`,keys);if(!values)return;
-  if(!roundFields.some(x=>values[x.key])){msg('Заполни хотя бы один показатель');return;}
-  if(values.bp&&!/^\d{2,3}\s*\/\s*\d{2,3}$/.test(values.bp)){msg('АД: ожидается формат 120/80');return;}
-  if(values.periodHours&&(numeric(values.periodHours)===null||Number(values.periodHours)<=0)){msg('Период должен быть положительным');return;}
+  const scope=`round:${pid}`;
+  const values=draftValues(scope,roundKeys);if(!values)return;
+  if(!validDate(values.date)){msg('Укажи дату обхода');return;}
+  if(!roundFields.some(x=>values[x.key])&&!values.systolic&&!values.diastolic&&!values.therapyChanges){
+    msg('Заполни показатель или укажи изменение терапии');return;
+  }
+  values.balance=values.balance.replace(/^−/,'-');
+  if(values.balance&&numeric(values.balance)===null){msg('Укажи баланс числом со знаком');return;}
+  if(Boolean(values.systolic)!==Boolean(values.diastolic)){msg('Укажи оба значения АД');return;}
+  if(values.periodHours&&Number(values.periodHours)<=0){msg('Период должен быть положительным');return;}
   if(additional&&!values.time){msg('Для дополнительного измерения укажи время');return;}
-  const old=editingRoundId?p.rounds.find(x=>x.id===editingRoundId):(!additional?p.rounds.find(x=>x.date===values.date&&!x.additional):null);
-  if(old){Object.assign(old,values);}
-  else p.rounds.push({id:id('d'),...values,additional});
+  const {systolic,diastolic,...record}=values;
+  record.bp=systolic?`${systolic}/${diastolic}`:'';
+  const old=editingRoundId?p.rounds.find(x=>x.id===editingRoundId):(!additional?p.rounds.find(x=>x.date===record.date&&!x.additional):null);
+  if(old){
+    const update=editingRoundId?record:Object.fromEntries(Object.entries(record).filter(([,value])=>value!==''));
+    Object.assign(old,update);
+  }else p.rounds.push({id:id('d'),...record,additional});
+  weekAnchor=values.date;
   editingRoundId=null;delete state.drafts[`round:${pid}`];changed();const ok=persist();render();msg(ok?'Обход сохранён':'Сохранение не удалось; экспортируй текущие данные');
 }
 function addResult(pid,type,system) {
@@ -569,7 +730,9 @@ function saveExam(pid){
 }
 function editRound(pid,rid){
  const p=getPatient(pid),r=p?.rounds.find(x=>x.id===rid);if(!r)return;
- editingRoundId=rid;state.drafts[`round:${pid}`]=Object.fromEntries(['date','time','periodHours',...roundFields.map(x=>x.key)].map(k=>[k,r[k]??'']));
+ editingRoundId=rid;state.drafts[`round:${pid}`]=Object.fromEntries(roundKeys.map(k=>[k,r[k]??'']));
+ const [systolic,diastolic]=pressureParts(r.bp);
+ Object.assign(state.drafts[`round:${pid}`],{editingId:rid,systolic,diastolic,balance:roundBalance(r)??''});
  weekAnchor=r.date||today();render();revealScope(`round:${pid}`);
 }
 function saveLab(pid,mid){
@@ -612,7 +775,7 @@ function saveStudy(pid,type){
  if(type==='drain'&&!d.drainLabel){msg('Назови дренаж для различения нескольких дренажей одной локализации');return;}
  for(const [key,label,format] of studyFields[type])if(format==='number'&&d[key]!==''&&(numeric(d[key])===null||Number(d[key])<0)){msg('Некорректное значение: '+label);return;}
  if(type==='ecg'&&d.rhythm==='Другой'&&!d.otherRhythm){msg('Укажи другой ритм');return;}
- if(!studyFields[type].some(([k])=>String(d[k]||'').trim())&&!['xray','ct'].includes(type)){msg('Заполни хотя бы одно поле');return;}
+ if(!studyFields[type].some(([k])=>String(d[k]||'').trim())&&!['xray','ct','kg'].includes(type)){msg('Заполни хотя бы одно поле');return;}
  const normalized={};for(const [key,,format] of studyFields[type])normalized[key]=format==='number'?(d[key]===''?'':numeric(d[key])):d[key];
  const fields={type,date:d.date,time:d.time||'',...normalized};
  const existing=editingStudyId?p.studies.find(x=>x.id===editingStudyId&&x.type===type):null;
@@ -647,6 +810,7 @@ function finishTherapy(pid,rid,newStatus){
  if(!confirm(`Изменить статус назначения «${name}»?`))return;
  const reason=prompt('Причина (необязательно):','');if(reason===null)return;
  const before=structuredClone(r);
+ if(['completed','cancelled'].includes(newStatus))r.endDate=today();
  r.status=newStatus;r.reason=reason;r.changedOn=today();r.updatedAt=new Date().toISOString();
  therapyEvent(p,before,r,newStatus);changed();persist();render();
 }
@@ -667,11 +831,12 @@ function importMapped(pid){
  importStage=null;delete state.drafts.importmap;changed();const ok=persist();render();msg(ok?'Набор импортирован; активная терапия не изменена':'Сохранение не удалось; экспортируй данные');
 }
 
-function addTask() {
-  const d=draftValues('task',['title','date','pid']); if(!d)return;
+function addTask(pid) {
+  const scope=pid?`task:${pid}`:'task';
+  const d=draftValues(scope,pid?['title','date']:['title','date','pid']); if(!d)return;
   if(!d.title) { msg('Введи название задачи'); return; }
-  state.tasks.push({id:id('t'),title:d.title,date:d.date||today(),pid:d.pid,done:false});
-  delete state.drafts.task; changed(); persist(); render();
+  state.tasks.push({id:id('t'),title:d.title,date:d.date||today(),pid:pid||d.pid,done:false});
+  delete state.drafts[scope]; changed(); persist(); render();
 }
 function addEvent() {
   const d=draftValues('event',['title','date','pid']); if(!d)return;
@@ -688,7 +853,7 @@ function removePatient(pid) {
   state.patients=state.patients.filter(x=>String(x.id)!==pid);
   state.tasks=state.tasks.filter(x=>String(x.pid)!==pid);
   state.events=state.events.filter(x=>String(x.pid)!==pid);
-  for (const key of Object.keys(state.drafts)) if(key===`round:${pid}`||key===`therapy:${pid}`||key.startsWith(`result:${pid}:`)||key.startsWith(`lab:${pid}:`)||key.startsWith(`study:${pid}:`))delete state.drafts[key];
+  for (const key of Object.keys(state.drafts)) if(key===`round:${pid}`||key===`therapy:${pid}`||key===`document:${pid}`||key===`task:${pid}`||key.startsWith(`result:${pid}:`)||key.startsWith(`lab:${pid}:`)||key.startsWith(`study:${pid}:`))delete state.drafts[key];
   selected=null; changed(); persist(); render();
 }
 function removeItem(kind,rid) {
@@ -715,13 +880,108 @@ async function importData(file) {
   if(file.size>10*1024*1024) { alert('Файл больше 10 МБ — импорт отменён.'); return; }
   try {
     const replacement=readBackup(await file.text());
-    if(!confirm(`Заменить все текущие данные? В копии: пациентов — ${replacement.patients.length}, задач — ${replacement.tasks.length}, событий — ${replacement.events.length}. Создай резервную копию текущих данных перед продолжением.`))return;
-    // Сначала успешная запись в localStorage, затем смена состояния в интерфейсе.
-    saveData(replacement);
-    clearTimeout(saveTimer); saveTimer=null;
-    state=replacement; storageError=null; selected=null; graphPatient=null;
-    updateStorageAlert(); status.textContent='✓ Восстановлено'; render(); msg('Копия восстановлена');
+    const syncNote = syncMeta ? ' Если подключена общая копия, восстановленные данные будут синхронизированы.' : '';
+    if(!confirm(`Заменить все текущие данные? В копии: пациентов — ${replacement.patients.length}, задач — ${replacement.tasks.length}, событий — ${replacement.events.length}. Создай резервную копию текущих данных перед продолжением.`+syncNote))return;
+    if (syncBusy) throw new Error('Подожди завершения синхронизации и попробуй снова.');
+    installSnapshot(replacement, syncMeta && {...syncMeta, dirty: true});
+    storageError=null; updateStorageAlert();
+    status.textContent='✓ Восстановлено'; msg('Копия восстановлена');
+    queueSync();
   } catch(error) { alert('Не удалось импортировать резервную копию: '+error.message); }
+}
+
+function installSnapshot(replacement, meta) {
+  saveData(replacement, meta);
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  state = replacement;
+  printPatientIds = null;
+  syncMeta = meta;
+  savedSnapshot = JSON.stringify(state);
+  if (selected && !getPatient(selected)) selected = null;
+  editingLabId = editingStudyId = editingRoundId = editingTherapyId = libraryEditing = null;
+  importStage = null;
+  render();
+}
+
+function updateSyncPanel() {
+  const panel = document.getElementById('sync-panel');
+  if (!panel) return;
+  panel.hidden = false;
+  if (panel.hidden) return;
+  const messages = {
+    unavailable: 'Данные сохраняются только в этом браузере. Откройте сайт напрямую для синхронизации.',
+    checking: 'Проверяем общую копию.',
+    offer: 'Включи синхронизацию в браузере, где сейчас находятся записи. Затем открой этот же адрес под тем же аккаунтом ChatGPT. Синхронизируй только обезличенные записи. Прикреплённые PDF хранятся в браузере.',
+    ready: syncMeta?.dirty ? 'Изменения сохранены в браузере. Ждём синхронизации.' : 'Записи синхронизированы с общей копией.',
+    conflict: 'В этом браузере и в общей копии разные записи. Скачай JSON перед выбором. Выбранная копия целиком заменит другую.',
+    account: 'Локальные записи связаны с другим аккаунтом ChatGPT. Открой приложение под прежним аккаунтом.',
+    error: syncMessage,
+  };
+  const controls = {
+    offer: btn('Включить синхронизацию', 'sync-enable', {}, 'btn secondary'),
+    conflict: (syncConflict?.revision ? btn('Взять общую копию', 'sync-pull', {}, 'btn secondary') : '')
+      + btn('Использовать копию браузера', 'sync-push', {}, 'btn ghost'),
+    error: btn('Повторить', 'sync-retry', {}, 'btn ghost'),
+  };
+  panel.innerHTML = `<strong>Синхронизация</strong><p class="muted" aria-live="polite">${esc(messages[syncView])}</p><div class="inline-actions">${controls[syncView] || ''}</div>`;
+}
+
+function queueSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => runSync(), 800);
+}
+
+async function runSync(action = 'auto') {
+  if (syncBusy || storageError) return;
+  syncBusy = true;
+  let retry = false;
+  try {
+    const expected = syncConflict;
+    const remote = await getSharedCopy(action === 'auto' ? syncMeta?.revision : null);
+    if (!remote) { syncView = 'unavailable'; return; }
+    if (!remote.account) throw new Error('Не удалось подтвердить аккаунт для синхронизации.');
+    if (!persist()) return;
+    if (syncMeta?.revision && remote.revision !== syncMeta.revision && !remote.snapshot && remote.revision) { retry = true; return; }
+    const local = {meta: syncMeta || {}, snapshot: savedSnapshot, hasData: savedSnapshot !== emptySnapshot};
+    let next = syncAction(local, remote);
+
+    if (action === 'enable' && next === 'offer') next = 'push';
+    if ((action === 'pull' || action === 'push') && next === 'conflict'
+      && expected?.account === remote.account && expected.revision === remote.revision) next = action;
+
+    if (next === 'push') {
+      const revision = await putSharedCopy(remote, local.snapshot);
+      if (!revision) { retry = true; return; }
+      if (storageError) return;
+      const dirty = JSON.stringify(state) !== local.snapshot;
+      saveData(state, {account: remote.account, revision, dirty});
+      syncMeta = {account: remote.account, revision, dirty};
+      savedSnapshot = JSON.stringify(state);
+      retry = dirty;
+    } else if (next === 'pull') {
+      const replacement = normalizeState(JSON.parse(remote.snapshot));
+      installSnapshot(replacement, {account: remote.account, revision: remote.revision, dirty: false});
+    } else if (next === 'accept') {
+      const meta = {account: remote.account, revision: remote.revision, dirty: false};
+      saveData(state, meta);
+      syncMeta = meta;
+    }
+    syncConflict = next === 'conflict' ? remote : null;
+    syncView = ['push', 'pull', 'accept'].includes(next) ? 'ready' : next;
+  } catch (error) {
+    syncView = 'error';
+    syncMessage = error instanceof TypeError || error.name === 'TimeoutError' ? 'Синхронизация недоступна. Проверь интернет и вход в ChatGPT. Локальная копия доступна.' : error.message;
+  } finally {
+    syncBusy = false;
+    updateSyncPanel();
+    if (retry) queueSync();
+  }
+}
+
+function confirmSync(action, message) {
+  if (syncBusy || !confirm(message)) return;
+  runSync(action);
 }
 
 document.addEventListener('toggle',event=>{const el=event.target;if(el instanceof HTMLDetailsElement && el.dataset.panel)expandedPanels.set(el.dataset.panel,el.open);},true);
@@ -733,7 +993,9 @@ document.addEventListener('input', event => {
   if(field.dataset.patientCheck!==undefined&&selected){const p=getPatient(selected);if(p){p[field.dataset.patientCheck]=field.checked;changed();}return;}
   if(field.dataset.patientField !== undefined && selected) {
     const p=getPatient(selected); if(!p)return;
-    p[field.dataset.patientField]=field.value; changed(); return;
+    p[field.dataset.patientField]=field.value;
+    if(field.dataset.patientField==='operationDate')document.getElementById('postop-day').textContent=postopDay(p);
+    changed(); return;
   }
   if(field.dataset.examSystem && selected) {
     const p=getPatient(selected); if(!p)return;
@@ -746,6 +1008,11 @@ document.addEventListener('input', event => {
     state.drafts[scope] ??= {};
     state.drafts[scope][field.dataset.key]=field.value;
     changed();
+    if(scope==='libadd'&&field.dataset.key==='sourceUrl'){
+      const confirmation=app.querySelector('#library-source-confirm');
+      confirmation.disabled=!isGrlsUrl(field.value.trim());
+      if(confirmation.disabled)confirmation.checked=false;
+    }
     if(scope.startsWith('lab:')&&field.dataset.key==='value'){const [,pid,mid]=scope.split(':');updateLabRangePreview(scope,mid);}
     if(scope.startsWith('lab:')&&(field.dataset.key==='date'||field.dataset.key==='time')){
       const [,pid,mid]=scope.split(':');const p=getPatient(pid),date=state.drafts[scope]?.date||today(),time=state.drafts[scope]?.time||'';
@@ -769,7 +1036,12 @@ document.addEventListener('change', event => {
   if(el.id==='library-patient'){libraryPatient=el.value;return;}
   if(el.id==='library-search'){librarySearch=el.value;render();return;}
   if(el.id==='bulk-date'){bulkDate=el.value;selectedCalendarDate=el.value;render();return;}
-  if(el.id==='week-anchor'){weekAnchor=el.value;render();return;}
+  if(el.id==='week-anchor'||el.id==='print-week'){if(el.value)weekAnchor=el.value;render();return;}
+  if(el.matches('[data-print-patient]')){
+    if(el.checked&&printPatientIds.size>=4){el.checked=false;msg('На один лист можно выбрать до четырёх пациентов');return;}
+    if(el.checked)printPatientIds.add(el.value);else printPatientIds.delete(el.value);
+    render();return;
+  }
   if(el.id==='compare-a'){compareA=el.value;render();return;}
   if(el.id==='compare-b'){compareB=el.value;render();return;}
   if(importStage&&el.dataset.key==='sheet'&&el.closest('.resultrow')){importStage.index=Number(el.value);delete state.drafts.importmap;render();return;}
@@ -785,12 +1057,21 @@ document.addEventListener('click', event => {
   const {action,pid,rid,tab,system,type,kind,delta,date}=target.dataset;
   if(!action)return;
   switch(action) {
-    case 'page':persist();selected=null;page=target.dataset.page==='walk'?'patients':target.dataset.page;render();break;
+    case 'page':window.scrollTo(0,0);persist();selected=null;page=target.dataset.page==='walk'?'patients':target.dataset.page;render();break;
     case 'new-patient': addPatient();break;
-    case 'open-patient':persist();selected=pid;graphPatient=pid;patientTab=tab||'exam';render();break;
+    case 'open-patient':window.scrollTo(0,0);persist();selected=pid;graphPatient=pid;patientTab=tab||'walk';editingRoundId=null;editingDocumentId=null;weekAnchor=today();render();break;
     case 'close-patient': persist();selected=null;render();break;
-    case 'patient-tab':persist();patientTab=tab;editingLabId=null;editingStudyId=null;editingTherapyId=null;editingRoundId=null;render();break;
-    case 'save': persist();msg(storageError?'Сохранение не удалось':'Данные сохранены');break;
+    case 'patient-tab':persist();patientTab=tab;editingLabId=null;editingStudyId=null;editingTherapyId=null;editingRoundId=null;editingDocumentId=null;render();break;
+    case 'save': {
+      const draftRound = state.drafts['round:'+selected];
+      if (selected && patientTab==='walk' && draftRound &&
+          (editingRoundId || roundKeys.some(key=>!['date','time','periodHours'].includes(key) && String(draftRound[key]??'').trim()))) {
+        addRound(selected);
+      } else {
+        msg(persist()?'Данные сохранены в браузере':'Сохранение не удалось');
+      }
+      break;
+    }
     case 'add-round': addRound(pid);break;
     case 'add-extra-round':addRound(pid,true);break;
     case 'edit-round':editRound(pid,rid);break;
@@ -838,11 +1119,38 @@ document.addEventListener('click', event => {
       }
       state.drafts[scope]??={};state.drafts[scope].libraryId=drug.id;changed();msg('Название, форма и группа перенесены. Дозу необходимо ввести вручную.');break;}
     case 'library-to-therapy':libraryToTherapy(rid);break;
-    case 'add-task': addTask();break;
+    case 'add-task': addTask(pid);break;
+    case 'open-print':
+      if (selected && !printPatientIds?.has(selected)) {
+        printPatientIds = new Set([selected,...state.patients.map(p=>p.id).filter(pid=>pid!==selected).slice(0,3)]);
+      }
+      persist();selected=null;page='print';render();break;
+    case 'word-week': {
+      const file = wordFromSheet(app.querySelector('.print-sheet'));
+      download('Обход_'+weekDates()[0]+'.docx', file, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      break;
+    }
+    case 'print-week':window.print();break;
+    case 'save-document':saveDocument(pid);break;
+    case 'edit-document':editDocument(pid,rid);break;
+    case 'cancel-document':editingDocumentId=null;delete state.drafts[`document:${pid}`];render();break;
+    case 'delete-document':{
+      const p=getPatient(pid);
+      if(p&&confirm('Удалить документ?')){
+        p.documents=p.documents.filter(d=>d.id!==rid);
+        if(editingDocumentId===rid){editingDocumentId=null;delete state.drafts[`document:${pid}`];}
+        changed();persist();render();
+      }
+      break;
+    }
     case 'add-event': addEvent();break;
     case 'delete-item': removeItem(kind,rid);break;
     case 'calendar-month':calendarMonth=new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+Number(delta),1);render();break;
     case 'calendar-select':selectedCalendarDate=date;bulkDate=date;state.drafts.event ??= {};state.drafts.event.date=date;changed();render();break;
+    case 'sync-enable':confirmSync('enable', 'Подтверди, что в записях и черновиках только обезличенные данные. Записи будут сохранены в общей копии этого аккаунта.');break;
+    case 'sync-pull':confirmSync('pull', 'Заменить записи этого браузера общей копией? Перед заменой можно скачать JSON.');break;
+    case 'sync-push':confirmSync('push', 'Подтверди, что в записях только обезличенные данные. Использовать записи этого браузера как общую копию?');break;
+    case 'sync-retry':runSync();break;
     case 'export':exportData();break;
     case 'raw-backup':rawBackup();break;
     case 'import':backupInput.click();break;
@@ -857,9 +1165,35 @@ window.addEventListener('pagehide',persist);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')persist();});
 window.addEventListener('storage',event=>{
   if(event.key!==STORAGE_KEY)return;
-  // Нельзя незаметно перезаписать данные из другой открытой вкладки.
+  const latest = loadData();
+  if (!latest.error && event.newValue !== null) {
+    const incoming = JSON.stringify(latest.state);
+    if (incoming === savedSnapshot) {
+      syncMeta = latest.sync;
+      return;
+    }
+    if (!storageError && !syncBusy && JSON.stringify(state) === savedSnapshot) {
+      state = latest.state;
+      savedSnapshot = incoming;
+      syncMeta = latest.sync;
+      editingRoundId = editingLabId = editingStudyId = editingTherapyId = null;
+      printPatientIds = null;
+      render();
+      status.textContent = 'Обновлено из другой вкладки';
+      return;
+    }
+  }
   storageError='Данные были изменены в другой вкладке. Экспортируйте текущую копию и перезагрузите страницу перед продолжением.';
   updateStorageAlert();status.textContent='Конфликт вкладок';
 });
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 updateStorageAlert();render();
+if (navigator.onLine) runSync();
+else { syncView = 'error'; syncMessage = 'Нет подключения. Локальная копия доступна.'; updateSyncPanel(); }
+window.addEventListener('online', () => runSync());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') runSync();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible' && navigator.onLine) runSync();
+}, 30000);

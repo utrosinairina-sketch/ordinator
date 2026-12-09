@@ -1,4 +1,4 @@
-import {LAB_BY_ID,legacyMetricId,numeric,egfr2021,ageOn} from './clinical.js';
+import {LAB_BY_ID,legacyMetricId,numeric,egfr2021,ageOn,roundBalance} from './clinical.js';
 
 function strictMeasurement(raw){
   if(raw===null||raw===undefined)return null;
@@ -16,9 +16,9 @@ export function seriesForPatient(p){
   for(const r of p.rounds||[]){
     const date=timeKey(r);const values=[['hr','ЧСС','уд/мин'],['rr','ЧДД','/мин'],['spo2','SpO₂','%'],['temp','Температура','°C'],['urine','Диурез','мл'],['intake','Поступило жидкости','мл']];
     for(const [key,label,unit] of values)push('round',key,label,unit,date,numeric(r[key]),r.periodHours?`За ${r.periodHours} ч`: 'Период не указан');
-    const bp=String(r.bp||'').trim().match(/^(\d{2,3})\s*\/\s*(\d{2,3})(?:\s|$)/);
+    const bp=String(r.bp||'').trim().match(/^(\d{1,3})\s*\/\s*(\d{1,3})(?:\s|$)/);
     if(bp){push('round','systolic','АД систолическое','мм рт. ст.',date,Number(bp[1]));push('round','diastolic','АД диастолическое','мм рт. ст.',date,Number(bp[2]));}
-    if(r.periodHours&&numeric(r.intake)!==null&&numeric(r.urine)!==null)push('round','balance','Баланс жидкости','мл',date,numeric(r.intake)-numeric(r.urine),`За ${r.periodHours} ч`);
+    push('round','balance','Баланс жидкости','мл',date,roundBalance(r),r.periodHours?`За ${r.periodHours} ч`:'Период не указан');
   }
   // Старый осмотр хранит текущие поля и дату, а не историю: не придумываем даты прошлых осмотров.
   const examDate=(p.examHistory||[]).some(x=>x.date===p.examDate)?'':String(p.examDate||'');

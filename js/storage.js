@@ -34,11 +34,14 @@ export function normalizeState(raw) {
     results: Array.isArray(p.results) ? p.results : [],
     examHistory: Array.isArray(p.examHistory) ? p.examHistory : [],
     studies: Array.isArray(p.studies) ? p.studies : [],
+    documents: Array.isArray(p.documents) ? p.documents : [],
+    documents: Array.isArray(p.documents) ? p.documents.filter(isObject) : [],
     therapy: Array.isArray(p.therapy) ? p.therapy : [],
     therapyHistory: Array.isArray(p.therapyHistory) ? p.therapyHistory : [],
     therapySnapshots: Array.isArray(p.therapySnapshots) ? p.therapySnapshots : [],
     systemNotes: isObject(p.systemNotes) ? p.systemNotes : {},
   }));
+  delete value._sync;
   value.tasks = raw.tasks;
   value.events = raw.events;
   // Черновики — словарь простых значений, а не HTML/код.
@@ -53,14 +56,20 @@ export function loadData() {
   try {
     const original = localStorage.getItem(STORAGE_KEY);
     if (original === null) return { state: emptyState(), error: null };
-    return { state: normalizeState(JSON.parse(original)), error: null };
+    const raw = JSON.parse(original);
+    const state = normalizeState(raw);
+    const meta = raw._sync;
+    const sync = typeof meta?.account === 'string' && typeof meta.revision === 'string'
+      ? {account: meta.account, revision: meta.revision, dirty: meta.dirty === true}
+      : undefined;
+    return {state, sync, error: null};
   } catch (error) {
     return { state: emptyState(), error: 'Не удалось прочитать локальные данные. Сохранение приостановлено, чтобы не затереть старые записи. ' + error.message };
   }
 }
 
-export function saveData(state) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+export function saveData(state, sync) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({...state, _sync: sync}));
 }
 
 export function createBackup(state) {

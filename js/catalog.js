@@ -49,12 +49,11 @@ export const examFields = [
   ]},
 ];
 export const roundFields = [
-  { key: 'bp', label: 'АД, мм рт. ст.', placeholder: '120/80' },
   { key: 'hr', label: 'ЧСС, уд/мин', placeholder: '80', type: 'number', min: '0', max: '350' },
   { key: 'rr', label: 'ЧДД, в мин', placeholder: '16', type: 'number', min: '0', max: '150' },
   { key: 'spo2', label: 'SpO₂, %', placeholder: '98', type: 'number', min: '0', max: '100', step: '0.1' },
   { key: 'urine', label: 'Диурез, мл', placeholder: '1500', type: 'number', min: '0', step: 'any' },
-  { key: 'intake', label: 'Выпито / поступило, мл', placeholder: '2000', type: 'number', min: '0', step: 'any' },
+  { key: 'balance', label: 'Баланс +/−, мл', placeholder: '−200' },
   { key: 'temp', label: 'Температура, °C', placeholder: '36.6', type: 'number', min: '0', max: '50', step: '0.1' },
   { key: 'stool', label: 'Стул', placeholder: 'Был / не было' },
 ];

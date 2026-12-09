@@ -1,8 +1,8 @@
 // Обновляйте VERSION при каждой публикации, если меняете файлы приложения.
-const VERSION = 'ordinator-v10-library-2026-10-25';
+const VERSION = 'ordinator-sites-v18-weekly';
 const ASSETS = [
-  './', './index.html', './styles.css', './manifest.webmanifest',
-  './js/dates.js', './js/charts.js', './js/pdf_store.js', './js/catalog.js', './js/clinical.js', './js/dynamics.js', './js/excel.js', './js/storage.js', './js/app.js',
+  './', './index.html', './styles.css?v=16', './manifest.webmanifest',
+  './js/timers.js?v=17', './js/weekly-word.js', './js/dates.js', './js/charts.js', './js/pdf_store.js', './js/catalog.js', './js/clinical.js', './js/dynamics.js', './js/excel.js', './js/storage.js', './js/sync.js', './js/calculators.js?v=15', './js/app.js?v=18',
 ];
 
 self.addEventListener('install', event => {
@@ -19,6 +19,7 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || !url.pathname.startsWith(new URL('./', self.registration.scope).pathname)) return;
+  if (url.pathname === new URL('./api/sync', self.registration.scope).pathname) return;
   if (req.mode === 'navigate') {
     event.respondWith(fetch(req).catch(async () => (await caches.match('./index.html')) || Response.error()));
     return;

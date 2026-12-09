@@ -31,7 +31,7 @@ export function legacyMetricId(r) {
   return matches.length===1 ? matches[0].id : null;
 }
 export const STUDY_GROUPS=[
-  {id:'cardio',name:'❤️ Сердечно-сосудистая система',items:[['ecg','ЭКГ'],['echo','ЭхоКГ'],['holter','Холтеровское мониторирование'],['pericardium','УЗИ перикарда']]},
+  {id:'cardio',name:'❤️ Сердечно-сосудистая система',items:[['ecg','ЭКГ'],['echo','ЭхоКГ'],['kg','КГ (коронарография)'],['holter','Холтеровское мониторирование'],['pericardium','УЗИ перикарда']]},
   {id:'resp',name:'🫁 Дыхательная система',items:[['pleura','УЗИ плевры'],['xray','Рентгенография'],['ct','Компьютерная томография']]},
   {id:'wound',name:'🩹 Раны и дренажи',items:[['drain','Дренажи']]},
   {id:'gi',name:'Желудочно-кишечный тракт',items:[['gi','Исследования ЖКТ']]},
@@ -54,6 +54,12 @@ export function numeric(value){
   if(value===null || value===undefined || String(value).trim()==='')return null;
   const s=String(value).trim().replace(',','.');
   return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(s)&&Number.isFinite(Number(s))? Number(s):null;
+}
+export function roundBalance(round){
+  if(!round)return null;
+  if(Object.hasOwn(round,'balance'))return numeric(round.balance);
+  const intake=numeric(round.intake),urine=numeric(round.urine);
+  return round.periodHours&&intake!==null&&urine!==null?intake-urine:null;
 }
 export function ageOn(dob, date) {
   if(!/^\d{4}-\d\d-\d\d$/.test(String(dob)) || !/^\d{4}-\d\d-\d\d$/.test(String(date)))return null;

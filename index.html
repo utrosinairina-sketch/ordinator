@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#087f8c">
   <meta name="description" content="Ординатор — локальный демонстрационный дневник наблюдения">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=16">
   <title>Ординатор</title>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=18"></script>
 </head>
 <body>
   <header class="app-header">
@@ -19,9 +19,11 @@
   <main class="wrap" id="app"></main>
   <nav class="nav" aria-label="Основные разделы">
     <button type="button" data-action="page" data-page="patients" class="active"><span aria-hidden="true">👥</span>Пациенты</button>
-    <button type="button" data-action="page" data-page="graphs"><span aria-hidden="true">📈</span>Динамика</button>
+    <button type="button" data-action="page" data-page="control"><span aria-hidden="true">⏱️</span>Контроль</button>
     <button type="button" data-action="page" data-page="calendar"><span aria-hidden="true">🗓️</span>Календарь</button>
     <button type="button" data-action="page" data-page="library"><span aria-hidden="true">📚</span>Библиотека</button>
+    <button type="button" data-action="page" data-page="calculators"><span aria-hidden="true">🧮</span>Расчёты</button>
+    <button type="button" data-action="page" data-page="graphs"><span aria-hidden="true">📈</span>Динамика</button>
   </nav>
   <input id="backup-file" type="file" accept=".json,application/json" hidden>
   <input id="therapy-file" type="file" accept=".xlsx,.csv" hidden>
