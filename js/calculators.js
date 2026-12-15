@@ -564,8 +564,32 @@ function formulaResult(type,data){
 function renderFormulaCards(){
  return formulaDefinitions.map(d=>`<section class="card"><h2 class="syshead">${d.title}</h2><form data-calculator="${d.id}"><div class="grid">${d.fields.map(([name,label,opts])=>`<div><label for="formula-${d.id}-${name}">${label}</label>${opts?`<select name="${name}" id="formula-${d.id}-${name}" required><option value="">Не выбрано</option>${opts.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select>`:`<input id="formula-${d.id}-${name}" name="${name}" inputmode="decimal" autocomplete="off" required>`}</div>`).join("")}</div><div class="inline-actions"><button type="submit" class="btn">Рассчитать</button><button type="reset" class="btn secondary">Очистить</button></div><output class="calc-result" aria-live="polite"></output></form><p class="muted">${d.note}</p><p class="muted"><a href="${d.url}" target="_blank" rel="noopener noreferrer">${d.source}</a></p></section>`).join("");
 }
+
+const CALC_FAVORITES_KEY = "ordinator-calculator-favorites-v1";
+function loadCalcFavorites(){
+ try {const ids=JSON.parse(localStorage.getItem(CALC_FAVORITES_KEY)||"[]");return new Set(Array.isArray(ids)?ids.filter(x=>typeof x==="string"):[]);}
+ catch{return new Set();}
+}
+function filterCalcCards(app){
+ const query=app.querySelector("[data-calc-search]")?.value.trim().toLocaleLowerCase("ru")||"";
+ const only=app.querySelector("[data-calc-favorites-only]")?.checked;
+ const favorites=loadCalcFavorites();
+ let count=0;
+ for(const form of app.querySelectorAll("form[data-calculator]")){
+   const card=form.closest("section.card");
+   if(!card)continue;
+   const title=(card.querySelector("h2")?.textContent||"").toLocaleLowerCase("ru");
+   const id=form.dataset.calculator;
+   const shown=(!only||favorites.has(id))&&(!query||title.includes(query)||id.includes(query));
+   card.style.display=shown?"":"none";
+   if(shown)count++;
+ }
+ const status=app.querySelector("[data-calc-count]");
+ if(status)status.textContent="Найдено: "+count;
+}
 export function renderCalculators() {
-  return `<div class="big">Клинические калькуляторы</div>
+  const markup = `<div class="big">Клинические калькуляторы</div>
+    <section class="card"><label for="calc-search">Найти калькулятор</label><input id="calc-search" data-calc-search type="search" placeholder="Например, ГИТ, СКФ, PVR" autocomplete="off"><label><input type="checkbox" data-calc-favorites-only style="width:auto"> Только избранные</label><p class="muted" data-calc-count role="status"></p></section>
     <p class="alert">Новые шкалы — проверочная версия. Не используйте без независимой клинической проверки. Введённые в новые шкалы данные не сохраняются и не отправляются на сервер.</p>
     <section class="card"><h2 class="syshead">Операционные риски · онлайн</h2>
     <p class="muted">Официальные калькуляторы; для их работы нужен интернет. Данные не переносятся автоматически. Не вводите идентификаторы пациента.</p>
@@ -618,6 +642,8 @@ export function renderCalculators() {
       <p class="alert">Калькулятор пересчитывает дозу и скорость инфузии. Перед настройкой инфузомата сверь назначение, массу и концентрацию на этикетке готового раствора.</p>
       <p class="muted">Формулы в инструкциях FDA для <a href="https://www.accessdata.fda.gov/drugsatfda_docs/label/2025/018826s051lbl.pdf" target="_blank" rel="noopener noreferrer">дофамина</a> и <a href="https://www.accessdata.fda.gov/drugsatfda_docs/label/2026/020201Orig1s047lbl.pdf" target="_blank" rel="noopener noreferrer">добутамина</a>.</p>
     </section>`;
+  const favorites = loadCalcFavorites();
+  return markup.replace(/<form data-calculator="([a-z0-9]+)">/g, (tag,id)=>tag+`<button type="button" class="btn secondary" data-calc-favorite="${id}" aria-pressed="${favorites.has(id)}">${favorites.has(id)?'★ В избранном':'☆ В избранное'}</button>`).replaceAll('</output>', '</output><div class="inline-actions"><button type="button" class="btn secondary" data-calc-copy disabled>Копировать результат</button></div>');
 }
 
 function gfrResult(data) {
@@ -649,9 +675,30 @@ function infusionResult(data) {
 export function bindCalculators(app) {
   const clearResult = event => {
     const form = event.target.closest('form[data-calculator]');
-    if (form) form.querySelector('output').textContent = '';
+    if (form) {form.querySelector('output').textContent = ''; const copy=form.querySelector('[data-calc-copy]'); if(copy){copy.disabled=true;copy.textContent='Копировать результат';}}
   };
   app.addEventListener('input', clearResult);
+  app.addEventListener('input',event=>{if(event.target.matches('[data-calc-search]'))filterCalcCards(app);});
+  app.addEventListener('change',event=>{if(event.target.matches('[data-calc-favorites-only]'))filterCalcCards(app);});
+  app.addEventListener('click',async event=>{
+    const favorite=event.target.closest('[data-calc-favorite]');
+    if(favorite){
+      const ids=loadCalcFavorites(),id=favorite.dataset.calcFavorite;
+      if(ids.has(id))ids.delete(id);else ids.add(id);
+      try{localStorage.setItem(CALC_FAVORITES_KEY,JSON.stringify([...ids]));}
+      catch{favorite.textContent='Не удалось сохранить';return;}
+      favorite.setAttribute('aria-pressed',String(ids.has(id)));
+      favorite.textContent=ids.has(id)?'★ В избранном':'☆ В избранное';
+      filterCalcCards(app);return;
+    }
+    const copy=event.target.closest('[data-calc-copy]');
+    if(!copy||copy.disabled)return;
+    const result=copy.closest('form[data-calculator]')?.querySelector('output')?.textContent;
+    if(!result)return;
+    const title=copy.closest('section')?.querySelector('h2')?.textContent||'Расчёт';
+    try{await navigator.clipboard.writeText(title+'\\n'+result+'\\nПроверочная версия — результат требует клинической проверки.');copy.textContent='Скопировано';}
+    catch{copy.textContent='Копирование недоступно — выделите результат вручную';}
+  });
   app.addEventListener('reset', clearResult);
   app.addEventListener('change', event => {
     if (!event.target.matches('select')) return;
@@ -676,5 +723,6 @@ export function bindCalculators(app) {
     const output = form.querySelector('output');
     output.classList.toggle('danger-text', Boolean(error));
     output.textContent = error || result;
+    const copy=form.querySelector('[data-calc-copy]');if(copy){copy.disabled=Boolean(error)||!result;copy.textContent='Копировать результат';}
   });
 }
