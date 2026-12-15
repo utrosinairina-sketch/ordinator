@@ -9,10 +9,12 @@ import {ruDate,decorateDates,refreshDatePreview} from './dates.js';
 import {multiPlot} from './charts.js';
 import {getSharedCopy, putSharedCopy, syncAction} from './sync.js';
 import {bindCalculators, renderCalculators} from './calculators.js?v=22';
+import {bindDraftCatalog, renderDraftCatalog} from './drug-drafts.js?v=1';
 import {putPdf,getPdf,deletePdf,pdfText,pdfSections} from './pdf_store.js';
 
 const app = document.getElementById('app');
 bindCalculators(app);
+bindDraftCatalog(app);
 const status = document.getElementById('save-status');
 const alertBox = document.getElementById('storage-alert');
 const toastBox = document.getElementById('toast');
@@ -269,7 +271,7 @@ function saveBulk(){
  }
  delete state.drafts[scope];changed();persist();render();msg(`Лаборатория: добавлено ${added}, обновлено ${updated}${skipped?', пропущено '+skipped:''}`);
 }
-function isGrlsUrl(raw){try{const u=new URL(raw);return u.protocol==='https:'&&u.hostname.toLowerCase()==='grls.rosminzdrav.ru';}catch{return false;}}
+function isGrlsUrl(raw){try{const u=new URL(raw);return u.protocol==='https:'&&['grls.rosminzdrav.ru','grls.minzdrav.gov.ru'].includes(u.hostname.toLowerCase());}catch{return false;}}
 function renderLibrary(){
  const scope='libadd';const matches=state.libraryDrugs.filter(d=>[d.generic,d.trade].some(n=>String(n||'').toLocaleLowerCase('ru').includes(librarySearch.toLocaleLowerCase('ru'))));
  const cards=matches.map(d=>`<div class="card library-card"><div class="row between"><div class="grow"><strong>${esc(d.trade||d.generic)}</strong><p class="muted">МНН: ${esc(d.generic||'не указано')} · ${esc(d.form||'форма не указана')}</p></div>${btn('В терапию','library-to-therapy',{rid:d.id},'btn secondary small')}</div>
@@ -280,7 +282,7 @@ function renderLibrary(){
  ${d.sections&&Object.values(d.sections).some(Boolean)?`<details><summary>Извлечённые сведения (проверить по PDF)</summary>${Object.entries(d.sections).filter(([,v])=>v).map(([k,v])=>`<details class="metric"><summary>${esc({indications:'Показания',contra:'Противопоказания',dose:'Способ применения',side:'Побочные действия'}[k]||k)}</summary><p class="pdf-extract">${esc(v)}</p></details>`).join('')}</details>`:''}</div>`).join('');
  const d=state.libraryDrugs.find(d=>d.id===libraryEditing);
  const sourceUrl=String(state.drafts[scope]?.sourceUrl??d?.sourceUrl??'').trim();
- return `<div class="big">Библиотека препаратов</div><p class="muted">К карточке можно прикрепить официальную инструкцию PDF, скачанную вручную с ГРЛС, и перенести МНН/торговое название/группу в терапию. Дозы не назначаются автоматически.</p>
+ return `<div class="big">Библиотека препаратов</div>${renderDraftCatalog()}<p class="muted">К карточке можно прикрепить официальную инструкцию PDF, скачанную вручную с ГРЛС, и перенести МНН/торговое название/группу в терапию. Дозы не назначаются автоматически.</p>
  <p><a href="https://grls.rosminzdrav.ru/" target="_blank" rel="noopener noreferrer">Открыть официальный ГРЛС</a></p>
  <div class="card"><strong>${d?'Редактировать препарат':'Новый препарат'}</strong><p class="muted">Для сохранения достаточно указать МНН или торговое наименование. Ссылку на ГРЛС и PDF можно добавить позже.</p><div data-draft-scope="${scope}">
  ${input(scope,'generic','МНН',{value:d?.generic||''})}${input(scope,'trade','Торговое наименование',{value:d?.trade||''})}
