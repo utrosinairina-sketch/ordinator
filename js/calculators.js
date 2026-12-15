@@ -53,7 +53,7 @@ const riskDefinitions = [
       ],
       [
         "htn",
-        "АГ: АД >140/90 при ≥2 измерениях в покое или антигипертензивная терапия",
+        "АГ: САД >140 и/или ДАД >90 при ≥2 измерениях в покое или антигипертензивная терапия",
         1
       ],
       [
@@ -68,7 +68,7 @@ const riskDefinitions = [
       ],
       [
         "vascular",
-        "ИБС (ИМ, стенокардия, реваскуляризация или значимое поражение) либо заболевание периферических артерий / сложная бляшка аорты",
+        "ИБС (ИМ, стенокардия, реваскуляризация или значимое поражение), заболевание периферических артерий, вмешательство на брюшной аорте или сложная бляшка аорты (подвижная, изъязвлённая, на ножке или ≥4 мм)",
         1
       ]
     ],
@@ -155,7 +155,7 @@ const riskDefinitions = [
       ]
     ],
     "max": 8,
-    "note": "Оригинальная схема 5–10 суток, по May и Cuker (2024). После ИК характерно двухфазное снижение: раннее падение, восстановление, затем повторное падение. Процент рассчитывают от максимума непосредственно перед предполагаемым ГИТ-падением. При неполных данных пересмотрите оценку; баллы не заменяют лабораторную диагностику.",
+    "note": "Оригинальная схема 5–10 суток, по May и Cuker (2024). После ИК характерно двухфазное снижение: раннее падение, восстановление, затем повторное падение. Процент рассчитывают от максимума непосредственно перед предполагаемым ГИТ-падением. Учитывают новый или прогрессирующий тромбоз после экспозиции гепарина, незадолго до падения тромбоцитов или во время него. После ИК и при ЭКМО необходима особая осторожность. При неполных данных пересмотрите оценку; баллы не заменяют лабораторную диагностику.",
     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11665626/",
     "source": "May & Cuker, Practical guide, 2024"
   },
@@ -308,7 +308,7 @@ riskDefinitions.push(...[
       ],
       [
         "immob",
-        "Иммобилизация ≥3 суток или операция в последние 4 недели",
+        "Иммобилизация >3 суток или операция в последние 4 недели (NICE NG158)",
         1.5
       ],
       [
@@ -338,7 +338,7 @@ riskDefinitions.push(...[
     "fields": [
       [
         "cancer",
-        "Активный рак",
+        "Активный рак: метастазы и/или химио- или лучевая терапия в предыдущие 6 месяцев",
         3
       ],
       [
@@ -348,7 +348,7 @@ riskDefinitions.push(...[
       ],
       [
         "immob",
-        "Ожидаемая ограниченная подвижность ≥3 суток",
+        "Постельный режим с разрешением посещать туалет, ожидаемый ≥3 суток",
         3
       ],
       [
@@ -511,8 +511,8 @@ const formulaDefinitions = [
       ]
     ],
     "note": "SVR = 80 × (MAP − RAP) / CO. Используйте сопоставимые инвазивные измерения; не заменяет оценку перфузии.",
-    "url": "https://www.ncbi.nlm.nih.gov/books/NBK557404/",
-    "source": "Right Heart Catheterization, NCBI Bookshelf"
+    "url": "https://www.jacc.org/doi/full/10.1016/j.jchf.2024.03.020",
+    "source": "JACC Heart Failure 2024"
   },
   {
     "id": "ci",
@@ -533,7 +533,7 @@ const formulaDefinitions = [
   }
 ];
 function formulaResult(type,data){
- const n=k=>{const s=data.get(k);return s===null||String(s).trim()===""?NaN:Number(String(s).trim().replace(",","."))};
+ const n=k=>numeric(data.get(k))??NaN;
  const valid=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
  const err=["Заполните все поля и проверьте единицы, диапазон и исходные данные."];
  const fmt=v=>new Intl.NumberFormat("ru-RU",{maximumSignificantDigits:5,maximumFractionDigits:2}).format(v);
@@ -593,7 +593,7 @@ export function renderCalculators() {
     <p class="alert">Новые шкалы — проверочная версия. Не используйте без независимой клинической проверки. Введённые в новые шкалы данные не сохраняются и не отправляются на сервер.</p>
     <section class="card"><h2 class="syshead">Операционные риски · онлайн</h2>
     <p class="muted">Официальные калькуляторы; для их работы нужен интернет. Данные не переносятся автоматически. Не вводите идентификаторы пациента.</p>
-    <p><a href="https://acsdriskcalc.research.sts.org/" target="_blank" rel="noopener noreferrer">STS ACSD Operative Risk Calculator</a></p>
+    <p><a href="https://riskcalc.sts.org/" target="_blank" rel="noopener noreferrer">STS ACSD Operative Risk Calculator</a></p>
     <p><a href="https://www.euroscore.org/index.php?id=17" target="_blank" rel="noopener noreferrer">EuroSCORE II</a></p>
     </section>
     <h2 class="sectionTitle">Шкалы риска · офлайн</h2>
@@ -649,6 +649,7 @@ export function renderCalculators() {
 function gfrResult(data) {
   const age = numeric(data.get('age'));
   if (!Number.isInteger(age) || age < 18 || age > 120) return ['Введите возраст целым числом от 18 до 120 лет.'];
+  if (!['umol','mgdl'].includes(data.get('unit'))) return ['Выберите единицу измерения креатинина.'];
   const creatinine = numeric(data.get('creatinine'));
   if (creatinine === null || creatinine <= 0) return ['Введите положительное значение креатинина.'];
   const creatinineUmol = data.get('unit') === 'mgdl' ? creatinine * 88.4 : creatinine;
@@ -658,6 +659,7 @@ function gfrResult(data) {
 }
 
 function infusionResult(data) {
+  if (!['Дофамин','Добутамин'].includes(data.get('drug'))) return ['Выберите препарат.'];
   const mode = data.get('mode');
   const calculation = infusion({
     mode,
@@ -675,7 +677,7 @@ function infusionResult(data) {
 export function bindCalculators(app) {
   const clearResult = event => {
     const form = event.target.closest('form[data-calculator]');
-    if (form) {form.querySelector('output').textContent = ''; const copy=form.querySelector('[data-calc-copy]'); if(copy){copy.disabled=true;copy.textContent='Копировать результат';}}
+    if (form) {const output=form.querySelector('output'); output.textContent = ''; output.classList.remove('danger-text'); const copy=form.querySelector('[data-calc-copy]'); if(copy){copy.disabled=true;copy.textContent='Копировать результат';}}
   };
   app.addEventListener('input', clearResult);
   app.addEventListener('input',event=>{if(event.target.matches('[data-calc-search]'))filterCalcCards(app);});
