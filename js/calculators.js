@@ -696,7 +696,7 @@ export function bindCalculators(app) {
     const result=copy.closest('form[data-calculator]')?.querySelector('output')?.textContent;
     if(!result)return;
     const title=copy.closest('section')?.querySelector('h2')?.textContent||'Расчёт';
-    try{await navigator.clipboard.writeText(title+'\\n'+result+'\\nПроверочная версия — результат требует клинической проверки.');copy.textContent='Скопировано';}
+    try{await navigator.clipboard.writeText(title+'\n'+result+'\nПроверочная версия — результат требует клинической проверки.');copy.textContent='Скопировано';}
     catch{copy.textContent='Копирование недоступно — выделите результат вручную';}
   });
   app.addEventListener('reset', clearResult);
