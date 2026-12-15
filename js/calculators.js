@@ -22,8 +22,212 @@ export function infusion({weight, amount, volume, value, mode}) {
   return {concentration, result};
 }
 
+
+const riskDefinitions = [
+  {
+    "id": "chads",
+    "title": "CHA₂DS₂-VA · риск тромбоэмболии при ФП",
+    "fields": [
+      [
+        "age",
+        "Возраст",
+        [
+          [
+            "0",
+            "18–64 года"
+          ],
+          [
+            "1",
+            "65–74 года"
+          ],
+          [
+            "2",
+            "75 лет и старше"
+          ]
+        ]
+      ],
+      [
+        "hf",
+        "ХСН с симптомами/признаками или бессимптомная ФВ ЛЖ ≤40%",
+        1
+      ],
+      [
+        "htn",
+        "АГ: АД >140/90 при ≥2 измерениях в покое или антигипертензивная терапия",
+        1
+      ],
+      [
+        "dm",
+        "Сахарный диабет (установленный диагноз или сахароснижающая терапия)",
+        1
+      ],
+      [
+        "stroke",
+        "Инсульт, ТИА или артериальная тромбоэмболия в анамнезе",
+        2
+      ],
+      [
+        "vascular",
+        "ИБС (ИМ, стенокардия, реваскуляризация или значимое поражение) либо заболевание периферических артерий / сложная бляшка аорты",
+        1
+      ]
+    ],
+    "max": 8,
+    "note": "Версия ESC 2024. Для взрослых с ФП. Сумма баллов не является точным индивидуальным процентом риска. Протезы клапанов, митральный стеноз, послеоперационная ФП и другие особые ситуации требуют отдельной оценки. Не определяет назначение антикоагулянтов автоматически.",
+    "url": "https://academic.oup.com/eurheartj/article/45/36/3314/7738779",
+    "source": "ESC 2024, таблица 10"
+  },
+  {
+    "id": "hit",
+    "title": "4Ts · претестовая вероятность ГИТ",
+    "fields": [
+      [
+        "platelets",
+        "Снижение тромбоцитов (надир, ×10⁹/л)",
+        [
+          [
+            "0",
+            "Падение <30% или надир <10"
+          ],
+          [
+            "1",
+            "Не соответствует 0 или 2 баллам: падение 30–50% или надир 10–19"
+          ],
+          [
+            "2",
+            "Падение >50% и надир ≥20"
+          ]
+        ]
+      ],
+      [
+        "timing",
+        "Срок начала снижения после гепарина",
+        [
+          [
+            "0",
+            "≤4 суток без экспозиции за предыдущие 100 суток"
+          ],
+          [
+            "1",
+            "Вероятно на 5–10-е сутки, но неясно; после 10-х суток; или ≤1 суток при экспозиции 31–100 суток назад"
+          ],
+          [
+            "2",
+            "Явно на 5–10-е сутки; или ≤1 суток при экспозиции в предшествующие 30 суток"
+          ]
+        ]
+      ],
+      [
+        "thrombosis",
+        "Тромбоз / клинические проявления",
+        [
+          [
+            "0",
+            "Нет"
+          ],
+          [
+            "1",
+            "Прогрессирующий, повторный или подозреваемый тромбоз; кожные реакции без некроза"
+          ],
+          [
+            "2",
+            "Новый подтверждённый тромбоз, некроз кожи или острая системная реакция на в/в болюс НФГ"
+          ]
+        ]
+      ],
+      [
+        "other",
+        "Другие причины снижения тромбоцитов",
+        [
+          [
+            "0",
+            "Определённая другая причина"
+          ],
+          [
+            "1",
+            "Возможна другая причина"
+          ],
+          [
+            "2",
+            "Других явных причин нет"
+          ]
+        ]
+      ]
+    ],
+    "max": 8,
+    "note": "Оригинальная схема 5–10 суток, по May и Cuker (2024). После ИК характерно двухфазное снижение: раннее падение, восстановление, затем повторное падение. Процент рассчитывают от максимума непосредственно перед предполагаемым ГИТ-падением. При неполных данных пересмотрите оценку; баллы не заменяют лабораторную диагностику.",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11665626/",
+    "source": "May & Cuker, Practical guide, 2024"
+  },
+  {
+    "id": "spesi",
+    "title": "sPESI · прогноз при острой ТЭЛА",
+    "fields": [
+      [
+        "age",
+        "Возраст >80 лет",
+        1
+      ],
+      [
+        "cancer",
+        "Онкологическое заболевание в анамнезе",
+        1
+      ],
+      [
+        "cardiopulmonary",
+        "Хроническая СН или хроническое заболевание лёгких",
+        1
+      ],
+      [
+        "pulse",
+        "ЧСС ≥110/мин",
+        1
+      ],
+      [
+        "sbp",
+        "САД <100 мм рт. ст.",
+        1
+      ],
+      [
+        "oxygen",
+        "Артериальная сатурация <90%",
+        1
+      ]
+    ],
+    "max": 6,
+    "note": "Для прогноза 30-дневной летальности при подтверждённой острой симптомной ТЭЛА у взрослых. Не диагностирует ТЭЛА. При гемодинамической нестабильности оценка тяжести проводится независимо от sPESI; 0 баллов не является самостоятельным основанием для выписки.",
+    "url": "https://jamanetwork.com/journals/jamainternalmedicine/fullarticle/775646",
+    "source": "Jiménez et al., 2010, таблица 1"
+  }
+];
+function scoreRisk(def,data){
+  let sum=0;
+  for(const [name,label,options] of def.fields){
+    const choices=Array.isArray(options)?options.map(x=>x[0]):["0",String(options)];
+    const value=data.get(name);
+    if(!choices.includes(value))return ["Заполните все пункты; неизвестное значение нельзя считать отсутствием признака."];
+    sum+=Number(value);
+  }
+  let interpretation="";
+  if(def.id==="hit")interpretation=sum<=3?"низкая претестовая вероятность":sum<=5?"промежуточная претестовая вероятность":"высокая претестовая вероятность";
+  if(def.id==="spesi")interpretation=sum===0?"низкий риск по sPESI":"повышенный риск по sPESI";
+  return ["",def.title.split(" · ")[0]+" · "+sum+" / "+def.max+" баллов"+(interpretation?" — "+interpretation:"")];
+}
+function renderRiskCards(){
+  return riskDefinitions.map(def=>`<section class="card"><h2 class="syshead">${def.title}</h2><form data-calculator="${def.id}"><div>${def.fields.map(([name,label,options])=>`<label for="risk-${def.id}-${name}">${label}</label><select id="risk-${def.id}-${name}" name="${name}" required><option value="">Не выбрано</option>${(Array.isArray(options)?options:[["0","Нет (0)"],[String(options),"Да (+"+options+")"]]).map(([value,label])=>`<option value="${value}">${label}</option>`).join("")}</select>`).join("")}</div><div class="inline-actions"><button type="submit" class="btn">Рассчитать</button><button type="reset" class="btn secondary">Очистить</button></div><output class="calc-result" aria-live="polite"></output></form><p class="muted">${def.note}</p><p class="muted"><a href="${def.url}" target="_blank" rel="noopener noreferrer">${def.source}</a></p></section>`).join("");
+}
+
 export function renderCalculators() {
-  return `<div class="big">Расчёты</div>
+  return `<div class="big">Клинические калькуляторы</div>
+    <p class="alert">Новые шкалы — проверочная версия. Не используйте без независимой клинической проверки. Введённые в новые шкалы данные не сохраняются и не отправляются на сервер.</p>
+    <section class="card"><h2 class="syshead">Операционные риски · онлайн</h2>
+    <p class="muted">Официальные калькуляторы; для их работы нужен интернет. Данные не переносятся автоматически. Не вводите идентификаторы пациента.</p>
+    <p><a href="https://acsdriskcalc.research.sts.org/" target="_blank" rel="noopener noreferrer">STS ACSD Operative Risk Calculator</a></p>
+    <p><a href="https://www.euroscore.org/index.php?id=17" target="_blank" rel="noopener noreferrer">EuroSCORE II</a></p>
+    </section>
+    <h2 class="sectionTitle">Шкалы риска · офлайн</h2>
+    ${renderRiskCards()}
+    <h2 class="sectionTitle">Почки и инфузии</h2>
     <section class="card" aria-labelledby="gfr-title">
       <h2 class="syshead" id="gfr-title">рСКФ по CKD-EPI 2021</h2>
       <form data-calculator="gfr">
@@ -99,6 +303,7 @@ export function bindCalculators(app) {
     if (form) form.querySelector('output').textContent = '';
   };
   app.addEventListener('input', clearResult);
+  app.addEventListener('reset', clearResult);
   app.addEventListener('change', event => {
     if (!event.target.matches('select')) return;
     const form = event.target.closest('form[data-calculator]');
@@ -116,7 +321,9 @@ export function bindCalculators(app) {
     if (!form.matches('form[data-calculator]')) return;
     event.preventDefault();
     const data = new FormData(form);
-    const [error, result] = form.dataset.calculator === 'gfr' ? gfrResult(data) : infusionResult(data);
+    const type = form.dataset.calculator;
+    const def = riskDefinitions.find(item => item.id === type);
+    const [error, result] = def ? scoreRisk(def, data) : type === 'gfr' ? gfrResult(data) : infusionResult(data);
     const output = form.querySelector('output');
     output.classList.toggle('danger-text', Boolean(error));
     output.textContent = error || result;
