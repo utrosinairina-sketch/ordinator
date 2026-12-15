@@ -1,8 +1,8 @@
 // Обновляйте VERSION при каждой публикации, если меняете файлы приложения.
-const VERSION = 'ordinator-sites-v21-risk-audit';
+const VERSION = 'ordinator-sites-v22-clinical-review';
 const ASSETS = [
   './', './index.html', './styles.css?v=16', './manifest.webmanifest',
-  './js/timers.js?v=17', './js/weekly-word.js', './js/dates.js', './js/charts.js', './js/pdf_store.js', './js/catalog.js', './js/clinical.js', './js/dynamics.js', './js/excel.js', './js/storage.js', './js/sync.js', './js/calculators.js?v=21', './js/app.js?v=21',
+  './js/timers.js?v=17', './js/weekly-word.js', './js/dates.js', './js/charts.js', './js/pdf_store.js', './js/catalog.js', './js/clinical.js', './js/dynamics.js', './js/excel.js', './js/storage.js', './js/sync.js', './js/calculators.js?v=22', './js/app.js?v=22',
 ];
 
 self.addEventListener('install', event => {

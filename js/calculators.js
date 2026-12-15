@@ -103,9 +103,10 @@ const riskDefinitions = [
         "timing",
         "Срок начала снижения после гепарина",
         [
+          ["uncertain", "Срок неоднозначен или нет подходящего варианта — уточнить данные"],
           [
             "0",
-            "≤4 суток без экспозиции за предыдущие 100 суток"
+            "<4 суток без недавней экспозиции гепарина"
           ],
           [
             "1",
@@ -155,7 +156,7 @@ const riskDefinitions = [
       ]
     ],
     "max": 8,
-    "note": "Оригинальная схема 5–10 суток, по May и Cuker (2024). После ИК характерно двухфазное снижение: раннее падение, восстановление, затем повторное падение. Процент рассчитывают от максимума непосредственно перед предполагаемым ГИТ-падением. Учитывают новый или прогрессирующий тромбоз после экспозиции гепарина, незадолго до падения тромбоцитов или во время него. После ИК и при ЭКМО необходима особая осторожность. При неполных данных пересмотрите оценку; баллы не заменяют лабораторную диагностику.",
+    "note": "Сроки по May и Cuker (2024), таблица 1. Если снижение началось на 4-е сутки без недавней экспозиции или срок не укладывается в варианты, выберите «Срок неоднозначен» и уточните оценку с врачом. После ИК характерно двухфазное снижение: раннее падение, восстановление, затем повторное падение. Процент рассчитывают от максимума непосредственно перед предполагаемым ГИТ-падением. Учитывают новый или прогрессирующий тромбоз после экспозиции гепарина, незадолго до падения тромбоцитов или во время него. После ИК и при ЭКМО необходима особая осторожность. При неполных данных пересмотрите оценку; баллы не заменяют лабораторную диагностику.",
     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11665626/",
     "source": "May & Cuker, Practical guide, 2024"
   },
@@ -404,6 +405,8 @@ function scoreRisk(def,data){
   for(const [name,label,options] of def.fields){
     const choices=Array.isArray(options)?options.map(x=>x[0]):["0",String(options)];
     const value=data.get(name);
+    if(def.id==='hit' && name==='timing' && value==='uncertain')
+      return ['Уточните день начала устойчивого снижения и даты предыдущих введений гепарина. При неоднозначном сроке автоматическая оценка 4Ts недоступна.'];
     if(!choices.includes(value))return ["Заполните все пункты; неизвестное значение нельзя считать отсутствием признака."];
     sum+=Number(value);
   }
@@ -545,8 +548,9 @@ function formulaResult(type,data){
  if(type==="winter"){
  const h=n("hco3"),p=n("pco2");
  if(!valid(h,0.1,30)||!valid(p,1,250))return err;
- const e=1.5*h+8,lo=e-2,hi=e+2;
- return ["","Ожидаемое PaCO₂: "+fmt(lo)+"–"+fmt(hi)+" мм рт. ст. · "+(p>hi?"возможен сопутствующий респираторный ацидоз":p<lo?"возможен сопутствующий респираторный алкалоз":"в пределах ожидаемой компенсации")];
+ // Покрывает погрешность двоичной арифметики на включённых границах.
+ const e=1.5*h+8,lo=e-2,hi=e+2,epsilon=1e-10;
+ return ["","Ожидаемое PaCO₂: "+fmt(lo)+"–"+fmt(hi)+" мм рт. ст. · "+(p>hi+epsilon?"возможен сопутствующий респираторный ацидоз":p<lo-epsilon?"возможен сопутствующий респираторный алкалоз":"в пределах ожидаемой компенсации")];
  }
  const co=n("co");if(!valid(co,0.1,30))return err;
  if(type==="pvr"||type==="svr"){
@@ -610,7 +614,7 @@ export function renderCalculators() {
           <div><label for="calc-creatinine">Креатинин сыворотки (IDMS)</label><input id="calc-creatinine" name="creatinine" inputmode="decimal" autocomplete="off" required></div>
           <div><label for="calc-creatinine-unit">Единица креатинина</label><select id="calc-creatinine-unit" name="unit"><option value="umol">мкмоль/л</option><option value="mgdl">мг/дл</option></select></div>
         </div>
-        <div class="inline-actions"><button type="submit" class="btn">Рассчитать рСКФ</button></div>
+        <div class="inline-actions"><button type="submit" class="btn">Рассчитать рСКФ</button><button type="reset" class="btn secondary">Очистить</button></div>
         <output class="calc-result" aria-live="polite"></output>
       </form>
       <p class="muted">Для взрослых со стабильным креатинином. При его быстром изменении, в том числе при ОПП, оценка может быть недостоверной.</p>
@@ -636,7 +640,7 @@ export function renderCalculators() {
           <div><label for="calc-amount">Всего препарата, мг</label><input id="calc-amount" name="amount" inputmode="decimal" autocomplete="off" required></div>
           <div><label for="calc-volume">Итоговый объём раствора, мл</label><input id="calc-volume" name="volume" inputmode="decimal" autocomplete="off" required></div>
         </div>
-        <div class="inline-actions"><button type="submit" class="btn">Рассчитать инфузию</button></div>
+        <div class="inline-actions"><button type="submit" class="btn">Рассчитать инфузию</button><button type="reset" class="btn secondary">Очистить</button></div>
         <output class="calc-result" aria-live="polite"></output>
       </form>
       <p class="alert">Калькулятор пересчитывает дозу и скорость инфузии. Перед настройкой инфузомата сверь назначение, массу и концентрацию на этикетке готового раствора.</p>
@@ -674,10 +678,26 @@ function infusionResult(data) {
   return ['', `${data.get('drug')} · ${displayNumber(result)} ${unit}\nКонцентрация · ${displayNumber(concentration)} мкг/мл`];
 }
 
+function reviewInputs(form) {
+  const type=form.dataset.calculator;
+  const data=new FormData(form);
+  const get=key=>data.get(key);
+  if(type==='infusion'){
+    const unit=get('mode')==='rate'?'мкг/кг/мин':'мл/ч';
+    return [get('drug'),get('weight')+' кг',get('amount')+' мг в '+get('volume')+' мл',get('value')+' '+unit].join(' · ');
+  }
+  if(type==='cg'||type==='gfr'){
+    const unit=get('unit')==='mgdl'?'мг/дл':'мкмоль/л';
+    const weight=type==='cg'?' · '+get('weight')+' кг':'';
+    return get('age')+' лет · '+(get('sex')==='female'?'Ж':'М')+weight+' · креатинин '+get('creatinine')+' '+unit;
+  }
+  return '';
+}
+
 export function bindCalculators(app) {
   const clearResult = event => {
     const form = event.target.closest('form[data-calculator]');
-    if (form) {const output=form.querySelector('output'); output.textContent = ''; output.classList.remove('danger-text'); const copy=form.querySelector('[data-calc-copy]'); if(copy){copy.disabled=true;copy.textContent='Копировать результат';}}
+    if (form) {form.querySelector('[data-review]')?.remove();const output=form.querySelector('output'); output.textContent = ''; output.classList.remove('danger-text'); const copy=form.querySelector('[data-calc-copy]'); if(copy){copy.disabled=true;copy.textContent='Копировать результат';}}
   };
   app.addEventListener('input', clearResult);
   app.addEventListener('input',event=>{if(event.target.matches('[data-calc-search]'))filterCalcCards(app);});
@@ -697,11 +717,17 @@ export function bindCalculators(app) {
     if(!copy||copy.disabled)return;
     const result=copy.closest('form[data-calculator]')?.querySelector('output')?.textContent;
     if(!result)return;
+    const review=copy.closest('form').querySelector('[data-review]');
+    if(review && !window.confirm(review.textContent+'\nДанные и единицы проверены? Скопировать результат?'))return;
     const title=copy.closest('section')?.querySelector('h2')?.textContent||'Расчёт';
     try{await navigator.clipboard.writeText(title+'\n'+result+'\nПроверочная версия — результат требует клинической проверки.');copy.textContent='Скопировано';}
     catch{copy.textContent='Копирование недоступно — выделите результат вручную';}
   });
-  app.addEventListener('reset', clearResult);
+  app.addEventListener('reset', event => {
+    clearResult(event);
+    const label=event.target.querySelector('[data-infusion-value-label]');
+    if(label) label.textContent='Назначенная доза, мкг/кг/мин';
+  });
   app.addEventListener('change', event => {
     if (!event.target.matches('select')) return;
     const form = event.target.closest('form[data-calculator]');
@@ -725,6 +751,16 @@ export function bindCalculators(app) {
     const output = form.querySelector('output');
     output.classList.toggle('danger-text', Boolean(error));
     output.textContent = error || result;
+    form.querySelector('[data-review]')?.remove();
+    const inputs=error?'':reviewInputs(form);
+    if(inputs){
+      const warning=document.createElement('p');
+      warning.dataset.review='';
+      warning.className='alert';
+      warning.setAttribute('role','status');
+      warning.textContent='Проверьте значения и единицы. Расчёт не гарантирует клиническую правдоподобность данных. '+inputs;
+      output.after(warning);
+    }
     const copy=form.querySelector('[data-calc-copy]');if(copy){copy.disabled=Boolean(error)||!result;copy.textContent='Копировать результат';}
   });
 }
