@@ -200,6 +200,205 @@ const riskDefinitions = [
     "source": "Jiménez et al., 2010, таблица 1"
   }
 ];
+riskDefinitions.push(...[
+  {
+    "id": "thakar",
+    "title": "Cleveland Clinic / Thakar 2005 · риск диализа после кардиохирургии",
+    "fields": [
+      [
+        "sex",
+        "Женский пол",
+        1
+      ],
+      [
+        "hf",
+        "Застойная сердечная недостаточность",
+        1
+      ],
+      [
+        "ef",
+        "ФВ ЛЖ <35%",
+        1
+      ],
+      [
+        "iabp",
+        "ВАБК до операции",
+        2
+      ],
+      [
+        "copd",
+        "ХОБЛ",
+        1
+      ],
+      [
+        "diabetes",
+        "СД, требующий инсулина",
+        1
+      ],
+      [
+        "prior",
+        "Предыдущая операция на сердце",
+        1
+      ],
+      [
+        "emergency",
+        "Экстренная операция",
+        2
+      ],
+      [
+        "surgery",
+        "Тип операции",
+        [
+          [
+            "0",
+            "Изолированное АКШ"
+          ],
+          [
+            "1",
+            "Изолированная клапанная операция"
+          ],
+          [
+            "2",
+            "АКШ + клапанная операция / другая операция на сердце"
+          ]
+        ]
+      ],
+      [
+        "cr",
+        "Исходный креатинин до операции",
+        [
+          [
+            "0",
+            "<1,2 мг/дл"
+          ],
+          [
+            "2",
+            "1,2–<2,1 мг/дл"
+          ],
+          [
+            "5",
+            "≥2,1 мг/дл"
+          ]
+        ]
+      ]
+    ],
+    "max": 17,
+    "note": "Для предоперационной стратификации риска ОПП, требующего диализа, а не любого ОПП. Не для больных на диализе до операции или после трансплантации почки. Категории исходной выборки: 0–2, 3–5, 6–8, 9–13. Для 14–17 нет оценок в исходных группах. Абсолютный риск зависит от популяции; не используйте как показание к диализу.",
+    "url": "https://pubmed.ncbi.nlm.nih.gov/15563569/",
+    "source": "Thakar et al., JASN 2005"
+  },
+  {
+    "id": "wellspe",
+    "title": "Wells (ТЭЛА) · двухуровневая оценка",
+    "fields": [
+      [
+        "dvt",
+        "Клинические признаки ТГВ (отёк ноги и болезненность по ходу глубоких вен)",
+        3
+      ],
+      [
+        "likely",
+        "Альтернативный диагноз менее вероятен, чем ТЭЛА",
+        3
+      ],
+      [
+        "hr",
+        "ЧСС >100/мин",
+        1.5
+      ],
+      [
+        "immob",
+        "Иммобилизация ≥3 суток или операция в последние 4 недели",
+        1.5
+      ],
+      [
+        "history",
+        "ТГВ/ТЭЛА в анамнезе",
+        1.5
+      ],
+      [
+        "blood",
+        "Кровохарканье",
+        1
+      ],
+      [
+        "cancer",
+        "Злокачественная опухоль: лечение сейчас, в последние 6 месяцев или паллиативное лечение",
+        1
+      ]
+    ],
+    "max": 12.5,
+    "note": "Претестовая оценка при подозрении на ТЭЛА. Не шкала профилактики и не подтверждение диагноза. У послеоперационных и госпитализированных пациентов применимость ограничена; не задерживать диагностику при клиническом подозрении.",
+    "url": "https://www.nice.org.uk/guidance/ng158/chapter/recommendations",
+    "source": "NICE NG158, таблица 2"
+  },
+  {
+    "id": "padua",
+    "title": "Padua 2010 · риск ВТЭО у терапевтических пациентов",
+    "fields": [
+      [
+        "cancer",
+        "Активный рак",
+        3
+      ],
+      [
+        "vte",
+        "ВТЭО в анамнезе (кроме поверхностного тромбоза)",
+        3
+      ],
+      [
+        "immob",
+        "Ожидаемая ограниченная подвижность ≥3 суток",
+        3
+      ],
+      [
+        "thromb",
+        "Известная тромбофилия",
+        3
+      ],
+      [
+        "surgery",
+        "Травма или операция в последний месяц",
+        2
+      ],
+      [
+        "age",
+        "Возраст ≥70 лет",
+        1
+      ],
+      [
+        "hf",
+        "Сердечная и/или дыхательная недостаточность",
+        1
+      ],
+      [
+        "mi",
+        "Острый ИМ или ишемический инсульт",
+        1
+      ],
+      [
+        "infection",
+        "Острая инфекция или ревматологическое заболевание",
+        1
+      ],
+      [
+        "bmi",
+        "ИМТ ≥30 кг/м²",
+        1
+      ],
+      [
+        "hormone",
+        "Текущая гормональная терапия",
+        1
+      ]
+    ],
+    "max": 20,
+    "note": "Разработана для острых терапевтических стационарных больных, не для рутинной оценки после кардиохирургии. Не учитывает риск кровотечения. Не формирует назначение профилактики.",
+    "url": "https://pubmed.ncbi.nlm.nih.gov/20738765/",
+    "source": "Barbar et al., 2010"
+  }
+]);
+
 function scoreRisk(def,data){
   let sum=0;
   for(const [name,label,options] of def.fields){
@@ -211,12 +410,160 @@ function scoreRisk(def,data){
   let interpretation="";
   if(def.id==="hit")interpretation=sum<=3?"низкая претестовая вероятность":sum<=5?"промежуточная претестовая вероятность":"высокая претестовая вероятность";
   if(def.id==="spesi")interpretation=sum===0?"низкий риск по sPESI":"повышенный риск по sPESI";
+  if(def.id==="wellspe")interpretation=sum>4?"ТЭЛА вероятна по Wells":"ТЭЛА маловероятна по Wells";
+  if(def.id==="padua")interpretation=sum>=4?"высокий риск по Padua":"низкий риск по Padua";
+  if(def.id==="thakar")interpretation=sum>13?"вне опубликованных групп абсолютного риска":sum>=9?"группа 9–13":sum>=6?"группа 6–8":sum>=3?"группа 3–5":"группа 0–2";
   return ["",def.title.split(" · ")[0]+" · "+sum+" / "+def.max+" баллов"+(interpretation?" — "+interpretation:"")];
 }
 function renderRiskCards(){
   return riskDefinitions.map(def=>`<section class="card"><h2 class="syshead">${def.title}</h2><form data-calculator="${def.id}"><div>${def.fields.map(([name,label,options])=>`<label for="risk-${def.id}-${name}">${label}</label><select id="risk-${def.id}-${name}" name="${name}" required><option value="">Не выбрано</option>${(Array.isArray(options)?options:[["0","Нет (0)"],[String(options),"Да (+"+options+")"]]).map(([value,label])=>`<option value="${value}">${label}</option>`).join("")}</select>`).join("")}</div><div class="inline-actions"><button type="submit" class="btn">Рассчитать</button><button type="reset" class="btn secondary">Очистить</button></div><output class="calc-result" aria-live="polite"></output></form><p class="muted">${def.note}</p><p class="muted"><a href="${def.url}" target="_blank" rel="noopener noreferrer">${def.source}</a></p></section>`).join("");
 }
 
+const formulaDefinitions = [
+  {
+    "id": "cg",
+    "title": "Cockcroft–Gault · расчётный клиренс креатинина",
+    "fields": [
+      [
+        "age",
+        "Возраст, лет"
+      ],
+      [
+        "sex",
+        "Пол для формулы",
+        [
+          [
+            "male",
+            "Мужской"
+          ],
+          [
+            "female",
+            "Женский"
+          ]
+        ]
+      ],
+      [
+        "weight",
+        "Масса, выбранная врачом для формулы, кг"
+      ],
+      [
+        "creatinine",
+        "Креатинин сыворотки, мкмоль/л"
+      ]
+    ],
+    "note": "CrCl = (140 − возраст) × масса / (72 × креатинин в мг/дл); для женщин ×0,85. Пересчёт мкмоль/л в мг/дл: ÷88,4. Для взрослых со стабильным креатинином. При ожирении, отёках, крайних значениях массы и ОПП результат ненадёжен; выбор массы зависит от клинической задачи и локального протокола. Не равно рСКФ на 1,73 м².",
+    "url": "https://www.kidney.org/professionals/kdoqi/cockcroft-gault-equation-estimating-creatinine-clearance",
+    "source": "National Kidney Foundation"
+  },
+  {
+    "id": "winter",
+    "title": "Формула Уинтера · компенсация метаболического ацидоза",
+    "fields": [
+      [
+        "hco3",
+        "HCO₃⁻, ммоль/л"
+      ],
+      [
+        "pco2",
+        "Артериальное PaCO₂, мм рт. ст."
+      ]
+    ],
+    "note": "Применять только при установленном первичном метаболическом ацидозе. Ожидаемое PaCO₂ = 1,5 × HCO₃⁻ + 8 ±2. При ИВЛ интерпретация зависит от настроек и клинического контекста.",
+    "url": "https://www.merckmanuals.com/professional/nephrology/acid-base-regulation-and-disorders/acid-base-disorders",
+    "source": "Merck Manual Professional"
+  },
+  {
+    "id": "pvr",
+    "title": "Лёгочная гемодинамика · PVR и TPG",
+    "fields": [
+      [
+        "mpap",
+        "Среднее ДЛА (mPAP), мм рт. ст."
+      ],
+      [
+        "pawp",
+        "ДЗЛА (PAWP), мм рт. ст."
+      ],
+      [
+        "co",
+        "Сердечный выброс, л/мин"
+      ]
+    ],
+    "note": "TPG = mPAP − PAWP; PVR = TPG / CO; 1 ед. Вуда = 80 дин·с·см⁻⁵. Измерения должны быть одновременными и корректными; при шунтах используйте лёгочный кровоток, а не системный выброс. Не классифицирует лёгочную гипертензию самостоятельно.",
+    "url": "https://academic.oup.com/eurheartj/article/43/38/3618/6673929",
+    "source": "ESC/ERS 2022"
+  },
+  {
+    "id": "svr",
+    "title": "Системная гемодинамика · SVR",
+    "fields": [
+      [
+        "map",
+        "Среднее АД, мм рт. ст."
+      ],
+      [
+        "rap",
+        "Среднее давление в ПП (ЦВД), мм рт. ст."
+      ],
+      [
+        "co",
+        "Сердечный выброс, л/мин"
+      ]
+    ],
+    "note": "SVR = 80 × (MAP − RAP) / CO. Используйте сопоставимые инвазивные измерения; не заменяет оценку перфузии.",
+    "url": "https://www.ncbi.nlm.nih.gov/books/NBK557404/",
+    "source": "Right Heart Catheterization, NCBI Bookshelf"
+  },
+  {
+    "id": "ci",
+    "title": "Сердечный индекс (CI)",
+    "fields": [
+      [
+        "co",
+        "Сердечный выброс, л/мин"
+      ],
+      [
+        "bsa",
+        "Площадь поверхности тела, м²"
+      ]
+    ],
+    "note": "CI = CO / BSA. Вводится уже рассчитанная площадь поверхности тела.",
+    "url": "https://academic.oup.com/eurheartj/article/43/38/3618/6673929",
+    "source": "ESC/ERS 2022"
+  }
+];
+function formulaResult(type,data){
+ const n=k=>{const s=data.get(k);return s===null||String(s).trim()===""?NaN:Number(String(s).trim().replace(",","."))};
+ const valid=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+ const err=["Заполните все поля и проверьте единицы, диапазон и исходные данные."];
+ const fmt=v=>new Intl.NumberFormat("ru-RU",{maximumSignificantDigits:5,maximumFractionDigits:2}).format(v);
+ if(type==="cg"){
+ const a=n("age"),w=n("weight"),cr=n("creatinine"),sex=data.get("sex");
+ if(!Number.isInteger(a)||!valid(a,18,120)||!valid(w,10,500)||!valid(cr,1,10000)||!["male","female"].includes(sex))return err;
+ return ["","CrCl = "+fmt((140-a)*w/(72*cr/88.4)*(sex==="female"?0.85:1))+" мл/мин"];
+ }
+ if(type==="winter"){
+ const h=n("hco3"),p=n("pco2");
+ if(!valid(h,0.1,30)||!valid(p,1,250))return err;
+ const e=1.5*h+8,lo=e-2,hi=e+2;
+ return ["","Ожидаемое PaCO₂: "+fmt(lo)+"–"+fmt(hi)+" мм рт. ст. · "+(p>hi?"возможен сопутствующий респираторный ацидоз":p<lo?"возможен сопутствующий респираторный алкалоз":"в пределах ожидаемой компенсации")];
+ }
+ const co=n("co");if(!valid(co,0.1,30))return err;
+ if(type==="pvr"||type==="svr"){
+ const p1=n(type==="pvr"?"mpap":"map"),p2=n(type==="pvr"?"pawp":"rap");
+ if(!valid(p1,0,250)||!valid(p2,-20,100)||p1<p2)return err;
+ const grad=p1-p2,wu=grad/co;
+ return ["",type==="pvr"?"TPG = "+fmt(grad)+" мм рт. ст. · PVR = "+fmt(wu)+" ед. Вуда ("+fmt(wu*80)+" дин·с·см⁻⁵)":"SVR = "+fmt(wu*80)+" дин·с·см⁻⁵"];
+ }
+ if(type==="ci"){
+ const bsa=n("bsa");if(!valid(bsa,0.2,5))return err;
+ return ["","CI = "+fmt(co/bsa)+" л/мин/м²"];
+ }
+ return err;
+}
+function renderFormulaCards(){
+ return formulaDefinitions.map(d=>`<section class="card"><h2 class="syshead">${d.title}</h2><form data-calculator="${d.id}"><div class="grid">${d.fields.map(([name,label,opts])=>`<div><label for="formula-${d.id}-${name}">${label}</label>${opts?`<select name="${name}" id="formula-${d.id}-${name}" required><option value="">Не выбрано</option>${opts.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select>`:`<input id="formula-${d.id}-${name}" name="${name}" inputmode="decimal" autocomplete="off" required>`}</div>`).join("")}</div><div class="inline-actions"><button type="submit" class="btn">Рассчитать</button><button type="reset" class="btn secondary">Очистить</button></div><output class="calc-result" aria-live="polite"></output></form><p class="muted">${d.note}</p><p class="muted"><a href="${d.url}" target="_blank" rel="noopener noreferrer">${d.source}</a></p></section>`).join("");
+}
 export function renderCalculators() {
   return `<div class="big">Клинические калькуляторы</div>
     <p class="alert">Новые шкалы — проверочная версия. Не используйте без независимой клинической проверки. Введённые в новые шкалы данные не сохраняются и не отправляются на сервер.</p>
@@ -227,6 +574,8 @@ export function renderCalculators() {
     </section>
     <h2 class="sectionTitle">Шкалы риска · офлайн</h2>
     ${renderRiskCards()}
+    <h2 class="sectionTitle">КЩС, почки и гемодинамика · офлайн</h2>
+    ${renderFormulaCards()}
     <h2 class="sectionTitle">Почки и инфузии</h2>
     <section class="card" aria-labelledby="gfr-title">
       <h2 class="syshead" id="gfr-title">рСКФ по CKD-EPI 2021</h2>
@@ -323,7 +672,7 @@ export function bindCalculators(app) {
     const data = new FormData(form);
     const type = form.dataset.calculator;
     const def = riskDefinitions.find(item => item.id === type);
-    const [error, result] = def ? scoreRisk(def, data) : type === 'gfr' ? gfrResult(data) : infusionResult(data);
+    const [error, result] = def ? scoreRisk(def, data) : formulaDefinitions.some(d=>d.id===type) ? formulaResult(type,data) : type === 'gfr' ? gfrResult(data) : infusionResult(data);
     const output = form.querySelector('output');
     output.classList.toggle('danger-text', Boolean(error));
     output.textContent = error || result;
