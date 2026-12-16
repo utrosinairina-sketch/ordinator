@@ -9,7 +9,7 @@ import {ruDate,decorateDates,refreshDatePreview} from './dates.js';
 import {multiPlot} from './charts.js';
 import {getSharedCopy, putSharedCopy, syncAction} from './sync.js';
 import {bindCalculators, renderCalculators} from './calculators.js?v=22';
-import {bindDraftCatalog, renderDraftCatalog} from './drug-drafts.js?v=1';
+import {bindDraftCatalog, renderDraftCatalog} from './drug-drafts.js?v=2';
 import {putPdf,getPdf,deletePdf,pdfText,pdfSections} from './pdf_store.js';
 
 const app = document.getElementById('app');
